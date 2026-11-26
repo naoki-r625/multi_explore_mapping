@@ -9,6 +9,7 @@
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 #include "multi_explore_mapping/voronoi_partition.hpp"
+#include "multi_explore_mapping/frontier_clustering.hpp"
 
 #include <vector>
 #include <queue>
@@ -45,6 +46,9 @@ public:
         this->declare_parameter<bool>("use_voronoi_partition", true);
         this->declare_parameter<std::vector<std::string>>("peer_namespaces", std::vector<std::string>{});
         this->declare_parameter<double>("peer_claim_radius", 1.0);
+        // フロンティアセルを同じクラスタにつなぐ距離 [セル](チェビシェフ距離)。
+        // 1 = 8 近傍(従来) / 4 = 4 セル以内(間に 3 セルまで空いていてもつなぐ)。
+        this->declare_parameter<int>("cluster_link_cells", 4);
 
         robot_base_frame_  = this->get_parameter("robot_base_frame").as_string();
         global_frame_      = this->get_parameter("global_frame").as_string();
@@ -60,6 +64,8 @@ public:
         use_voronoi_        = this->get_parameter("use_voronoi_partition").as_bool();
         peer_namespaces_    = this->get_parameter("peer_namespaces").as_string_array();
         peer_claim_radius_  = this->get_parameter("peer_claim_radius").as_double();
+        cluster_link_cells_ = std::max<int>(1, this->get_parameter("cluster_link_cells").as_int());
+        multi_explore_mapping::buildLinkOffsets(cluster_link_cells_, link_dx_, link_dy_);
         std::string map_topic = this->get_parameter("map_topic").as_string();
 
         // 統合コストマップをサブスクライブ
@@ -159,6 +165,8 @@ private:
     bool use_voronoi_;
     std::vector<std::string> peer_namespaces_;
     double peer_claim_radius_;
+    int cluster_link_cells_ = 4;
+    std::vector<int> link_dx_, link_dy_;   // クラスタリングの近傍オフセット(起動時に 1 回作る)
 
     nav_msgs::msg::OccupancyGrid::SharedPtr current_map_;
     bool map_updated_ = false;
@@ -320,7 +328,7 @@ private:
     }
 
     // ----------------------------------------------------------------
-    // BFS クラスタリング (8近傍)
+    // BFS クラスタリング (cluster_link_cells セル以内のフロンティアセルをつなぐ。1 なら従来の8近傍)
     // ----------------------------------------------------------------
     std::vector<Frontier> cluster_frontiers(
         const std::vector<Cell> &frontier_cells,
@@ -332,39 +340,16 @@ private:
         double ox  = map.info.origin.position.x;
         double oy  = map.info.origin.position.y;
 
-        std::vector<bool> is_frontier(W * H, false);
-        for (const auto &c : frontier_cells)
-            is_frontier[c.y * W + c.x] = true;
+        // フロンティアセルを、cluster_link_cells_ セル以内でつながるものごとにまとめる
+        auto groups = multi_explore_mapping::clusterFrontierCells(
+            frontier_cells, W, H, link_dx_, link_dy_);
 
-        std::vector<bool> visited(W * H, false);
         std::vector<Frontier> clusters;
+        clusters.reserve(groups.size());
 
-        const int dx[] = {1,-1, 0, 0, 1, 1,-1,-1};
-        const int dy[] = {0, 0, 1,-1, 1,-1, 1,-1};
-
-        for (const auto &start : frontier_cells) {
-            int idx = start.y * W + start.x;
-            if (visited[idx]) continue;
-
+        for (auto &group : groups) {
             Frontier cluster;
-            std::queue<Cell> bfs;
-            bfs.push(start);
-            visited[idx] = true;
-
-            while (!bfs.empty()) {
-                Cell cur = bfs.front(); bfs.pop();
-                cluster.cells.push_back(cur);
-
-                for (int d = 0; d < 8; d++) {
-                    int nx = cur.x + dx[d], ny = cur.y + dy[d];
-                    if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
-                    int nidx = ny * W + nx;
-                    if (!visited[nidx] && is_frontier[nidx]) {
-                        visited[nidx] = true;
-                        bfs.push({nx, ny});
-                    }
-                }
-            }
+            cluster.cells = std::move(group);
 
             double sum_x = 0.0, sum_y = 0.0;
             for (const auto &c : cluster.cells) {
