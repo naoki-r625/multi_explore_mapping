@@ -403,6 +403,41 @@ private:
 
     // respect_territory=true のときは、自分のボロノイセル外
     // （voronoi_mask の値が 50/100 でない候補）を選択肢から除外する。
+    // respect_territory=true のとき、クラスタの代表点(重心スナップ点)だけで領域判定
+    // すると、cluster_link_cells で結合された大きなクラスタが領域境界をまたいでいる
+    // 場合に、代表点がたまたま自分の担当外に落ちただけで、実際には担当領域内に
+    // 大部分が含まれるクラスタごと却下されてしまう。そこで、代表点が担当外なら、
+    // クラスタ内のセルから「元の代表点に最も近い、自分の担当領域内のセル」を
+    // 探して代表点を差し替える。見つからなければ(クラスタ全体が担当外/分断領域
+    // なら)本当に却下する。
+    bool resolve_territory_point(Frontier &f, bool respect_territory) const {
+        if (!respect_territory || !voronoi_mask_ || !current_map_) return true;
+        if (voronoi::in_own_territory(*voronoi_mask_, f.centroid_x, f.centroid_y)) return true;
+
+        const double res = current_map_->info.resolution;
+        const double ox  = current_map_->info.origin.position.x;
+        const double oy  = current_map_->info.origin.position.y;
+
+        double best_d2 = std::numeric_limits<double>::infinity();
+        double best_wx = 0.0, best_wy = 0.0;
+        bool found = false;
+
+        for (const auto &c : f.cells) {
+            const double wx = ox + (c.x + 0.5) * res;
+            const double wy = oy + (c.y + 0.5) * res;
+            if (!voronoi::in_own_territory(*voronoi_mask_, wx, wy)) continue;
+            const double dx = wx - f.centroid_x;
+            const double dy = wy - f.centroid_y;
+            const double d2 = dx * dx + dy * dy;
+            if (d2 < best_d2) { best_d2 = d2; best_wx = wx; best_wy = wy; found = true; }
+        }
+
+        if (!found) return false;
+        f.centroid_x = best_wx;
+        f.centroid_y = best_wy;
+        return true;
+    }
+
     Frontier* select_best_frontier(std::vector<Frontier> &frontiers,
                                    double robot_x, double robot_y, double robot_yaw,
                                    bool respect_territory) {
@@ -413,9 +448,7 @@ private:
             if (f.size < min_frontier_size_) continue;
             if (is_blacklisted(f.centroid_x, f.centroid_y)) continue;
             if (is_peer_claimed(f.centroid_x, f.centroid_y)) continue;
-            if (respect_territory && voronoi_mask_ &&
-                !voronoi::in_own_territory(*voronoi_mask_, f.centroid_x, f.centroid_y))
-                continue;
+            if (!resolve_territory_point(f, respect_territory)) continue;
 
             // 距離の計算（安全のため最小値を0.1mに制限）
             double dist = std::max(0.1, std::hypot(f.centroid_x - robot_x, f.centroid_y - robot_y));
@@ -775,8 +808,11 @@ private:
                 if (f.size < min_frontier_size_) { ++too_small; continue; }
                 if (is_blacklisted(f.centroid_x, f.centroid_y)) { ++blk; continue; }
                 if (is_peer_claimed(f.centroid_x, f.centroid_y)) { ++claimed; continue; }
-                if (use_voronoi_ && voronoi_mask_ &&
-                    !voronoi::in_own_territory(*voronoi_mask_, f.centroid_x, f.centroid_y))
+                // select_best_frontier と同じ救済ロジック(クラスタ内の自領域セルへの
+                // 再スナップ)を通してからでないと、巨大クラスタの代表点だけを見て
+                // 誤ってout_of_territoryに数えてしまう。
+                Frontier fc = f;
+                if (!resolve_territory_point(fc, use_voronoi_))
                     ++out_of_territory;
             }
             RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000,

@@ -252,24 +252,55 @@ nav_msgs::msg::OccupancyGrid build_mask(
     return grid;
 }
 
-bool in_own_territory(const nav_msgs::msg::OccupancyGrid& mask, double wx, double wy) {
+bool in_own_territory(const nav_msgs::msg::OccupancyGrid& mask, double wx, double wy,
+                      double search_radius_m) {
     const auto& info = mask.info;
     if (info.width == 0 || info.height == 0 || info.resolution <= 0.0f) return true;
 
+    const int W = static_cast<int>(info.width);
+    const int H = static_cast<int>(info.height);
     const int gx = static_cast<int>(std::floor((wx - info.origin.position.x) / info.resolution));
     const int gy = static_cast<int>(std::floor((wy - info.origin.position.y) / info.resolution));
-    if (gx < 0 || gx >= static_cast<int>(info.width) ||
-        gy < 0 || gy >= static_cast<int>(info.height))
-        return true;  // mask hasn't caught up with this area yet: unconstrained
 
-    const size_t idx = static_cast<size_t>(gy) * info.width + static_cast<size_t>(gx);
-    if (idx >= mask.data.size()) return true;
+    // 範囲内なら値を、範囲外なら-1(未観測と同じ扱い)を返す。
+    auto value_at = [&](int x, int y) -> int8_t {
+        if (x < 0 || x >= W || y < 0 || y >= H) return -1;
+        const size_t idx = static_cast<size_t>(y) * W + static_cast<size_t>(x);
+        return (idx < mask.data.size()) ? mask.data[idx] : static_cast<int8_t>(-1);
+    };
 
     // 0 = 相手ロボットの確定領域、または地図上は既知なのに分断されている
-    // 未割当領域(build_mask()参照)。それ以外(-1=未観測ラグ、50/100=自分の
-    // 領域)は選択可とする。
-    const int8_t v = mask.data[idx];
-    return v != 0;
+    // 未割当領域(build_mask()参照)。50/100 = 自分の領域。それ以外(-1=未観測/
+    // 範囲外)は、このセル単体では判定材料がない。
+    {
+        const int8_t v = value_at(gx, gy);
+        if (v == 0) return false;
+        if (v == 50 || v == 100) return true;
+    }
+    if (search_radius_m <= 0.0) return true;  // 探索なし: 情報なしは無制約のまま
+
+    // センサーベース探査のフロンティア/ギャップ目標は生スキャンから直接計算
+    // されるため、統合地図(=Voronoiマスク)がまだ届いていない場所に出ることが
+    // 多い。その場合は格子上でリング状に外側へ探索し、最初に見つかった確定
+    // セルの所有権を「一番近い担当ロボット」として採用する。
+    const int max_r = std::max(1, static_cast<int>(search_radius_m / info.resolution));
+    for (int r = 1; r <= max_r; ++r) {
+        for (int dx = -r; dx <= r; ++dx) {
+            for (int dy : {-r, r}) {
+                const int8_t v = value_at(gx + dx, gy + dy);
+                if (v == 0) return false;
+                if (v == 50 || v == 100) return true;
+            }
+        }
+        for (int dy = -r + 1; dy <= r - 1; ++dy) {
+            for (int dx : {-r, r}) {
+                const int8_t v = value_at(gx + dx, gy + dy);
+                if (v == 0) return false;
+                if (v == 50 || v == 100) return true;
+            }
+        }
+    }
+    return true;  // 探索半径内に情報なし: 無制約のまま
 }
 
 }  // namespace voronoi

@@ -113,10 +113,32 @@ nav_msgs::msg::OccupancyGrid build_mask(
     double buffer_width_m);
 
 // Consumer-side helper: true if (wx, wy) falls inside this robot's own
-// territory according to `mask` (cell value 50 or 100). Cells outside the
-// mask's spatial coverage are rejected (false) so a stale or smaller mask
-// cannot accidentally authorize a goal outside the assigned territory.
+// territory according to `mask` (cell value 50 or 100). Only an explicit
+// value of 0 (confirmed another robot's exclusive territory) rejects it;
+// out-of-coverage and unassigned (-1) cells are treated as unconstrained
+// (true), since the mask only ever covers currently-known map area and a
+// candidate just beyond its edge should not be blocked purely because the
+// mask hasn't caught up (see voronoi_partition.md's distinction between
+// "known unreached" (-1) and "structurally disconnected" (0) in build_mask()).
+//
+// `search_radius_m` (default 0.0 = off) handles a related but different
+// case: sensor-based exploration (sensor_explore_node / sensor_mb_explore_node)
+// computes candidate targets directly from the live raw scan, so they are
+// routinely well beyond the merged map's current extent — i.e. truly outside
+// `mask`'s coverage, not just in a cell the mask hasn't resolved yet within
+// otherwise-known area. For those, "unconstrained" defeats the purpose of
+// partitioning at all (practically every candidate passes). When
+// search_radius_m > 0 and the exact cell has no information (out of bounds
+// or -1), this searches outward in the grid (ring by ring, up to that radius
+// in metres) for the nearest cell that IS assigned (0 or 50/100), and
+// answers using that cell's ownership instead — i.e. "assign the point to
+// whichever robot's territory is nearest". The ring scan order is not
+// strictly Euclidean-distance-sorted, so the result can be off by about one
+// cell's width within the ring it stops at; this is acceptable for scoring
+// a frontier candidate. Falls back to unconstrained (true) if nothing is
+// found within the radius.
 bool in_own_territory(const nav_msgs::msg::OccupancyGrid& mask,
-                      double wx, double wy);
+                      double wx, double wy,
+                      double search_radius_m = 0.0);
 
 }  // namespace voronoi

@@ -81,6 +81,10 @@ public:
         declare_parameter("odom_frame", std::string("odom"));
         declare_parameter("global_frame", std::string("map"));
         declare_parameter("use_voronoi_partition", true);
+        // センサーベース探査の目標は統合地図の外に出がちなので、Voronoiの
+        // 「一番近い担当ロボット」まで探索してから所属を決める(0.0で無効、
+        // 旧来の「マスク外は無制約」挙動に戻る)。
+        declare_parameter("voronoi_search_radius_m", 3.0);
         declare_parameter("filter_explored_frontiers", true);
         declare_parameter("merged_map_topic", std::string("/map"));
         declare_parameter("explored_obstacle_threshold", 50);
@@ -127,6 +131,7 @@ public:
         odom_frame_   = get_parameter("odom_frame").as_string();
         global_frame_ = get_parameter("global_frame").as_string();
         use_voronoi_  = get_parameter("use_voronoi_partition").as_bool();
+        voronoi_search_radius_m_ = get_parameter("voronoi_search_radius_m").as_double();
         filter_explored_   = get_parameter("filter_explored_frontiers").as_bool();
         merged_map_topic_  = get_parameter("merged_map_topic").as_string();
         explored_obstacle_threshold_ =
@@ -227,6 +232,7 @@ private:
     gap_extraction::Params gap_params_;
     std::string odom_frame_;
     bool use_voronoi_;
+    double voronoi_search_radius_m_;
     nav_msgs::msg::OccupancyGrid::SharedPtr voronoi_mask_;
     bool filter_explored_;
     std::string merged_map_topic_;
@@ -478,10 +484,14 @@ private:
 
     // respect_territory=true のときのみボロノイセル外を弾く。マスク未受信、
     // または use_voronoi_=false のときは常に true（制約なし）を返す。
+    // センサーベースのギャップ目標は生スキャンから直接計算されるため、統合
+    // 地図(Voronoiマスク)がまだ届いていない場所に出ることが多い。それだと
+    // 大半の候補が無制約判定になり分割の意味が薄れるので、voronoi_search_radius_m
+    // (既定3.0m)で「一番近い担当ロボット」まで探索して結びつける。
     bool in_own_territory(double wx, double wy, bool respect_territory) const {
         if (!respect_territory || !use_voronoi_) return true;
         if (!voronoi_mask_) return false;
-        return voronoi::in_own_territory(*voronoi_mask_, wx, wy);
+        return voronoi::in_own_territory(*voronoi_mask_, wx, wy, voronoi_search_radius_m_);
     }
 
     void prune_frontiers() {

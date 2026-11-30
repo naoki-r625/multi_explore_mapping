@@ -165,6 +165,56 @@ def load_dae_triangles(path):
     return tris
 
 
+def box_triangles(size):
+    """箱(中心原点、軸並行)の6面・12三角形 (12,3,3) を返す。"""
+    sx, sy, sz = size[0] / 2.0, size[1] / 2.0, size[2] / 2.0
+    v = np.array([
+        [-sx, -sy, -sz], [sx, -sy, -sz], [sx, sy, -sz], [-sx, sy, -sz],  # 底面 0-3
+        [-sx, -sy, sz], [sx, -sy, sz], [sx, sy, sz], [-sx, sy, sz],      # 天面 4-7
+    ])
+    faces = [
+        (0, 1, 2), (0, 2, 3),  # 底 (-z)
+        (4, 6, 5), (4, 7, 6),  # 天 (+z)
+        (0, 5, 1), (0, 4, 5),  # -y
+        (3, 2, 6), (3, 6, 7),  # +y
+        (0, 3, 7), (0, 7, 4),  # -x
+        (1, 5, 6), (1, 6, 2),  # +x
+    ]
+    return v[np.array(faces)]
+
+
+def collision_triangles_from_model_el(model_el, model_dir, models_root):
+    """<model>要素(worldに直書きされたものでも、model.sdfから読んだものでも)の
+    全link/collisionをモデル座標系の三角形にする。<mesh>と<box>に対応。
+    それ以外の形状(cylinder/sphere/plane)は警告を出してスキップする。"""
+    m_model = pose_matrix(model_el.findtext('pose') or '')
+    result = []
+    for link in model_el.findall('link'):
+        m_link = m_model @ pose_matrix(link.findtext('pose') or '')
+        for col in link.findall('collision'):
+            m_col = m_link @ pose_matrix(col.findtext('pose') or '')
+            geom = col.find('geometry')
+            mesh = geom.find('mesh') if geom is not None else None
+            box = geom.find('box') if geom is not None else None
+            if mesh is not None:
+                scale = [float(x) for x in (mesh.findtext('scale') or '1 1 1').split()]
+                path = resolve_uri(mesh.findtext('uri'), model_dir, models_root)
+                tri = load_dae_triangles(path) * np.array(scale)
+            elif box is not None:
+                size = [float(x) for x in (box.findtext('size') or '1 1 1').split()]
+                tri = box_triangles(size)
+            else:
+                shape = geom[0].tag if geom is not None and len(geom) else '?'
+                print(f'  [skip] {model_el.get("name")}: 形状 <{shape}> は未対応(mesh/boxのみ)',
+                      file=sys.stderr)
+                continue
+            if len(tri) == 0:
+                continue
+            flat = np.hstack([tri.reshape(-1, 3), np.ones((tri.shape[0] * 3, 1))])
+            result.append((flat @ m_col.T)[:, :3].reshape(-1, 3, 3))
+    return np.concatenate(result, axis=0) if result else np.zeros((0, 3, 3))
+
+
 def resolve_uri(uri, model_dir, models_root):
     if uri.startswith('model://'):
         return os.path.join(models_root, uri[len('model://'):])
@@ -178,30 +228,19 @@ def resolve_uri(uri, model_dir, models_root):
 
 
 def model_collision_triangles(model_name, models_root, cache):
-    """モデル座標系での全衝突メッシュ三角形 (N,3,3)。"""
+    """model://<model_name> をmodel.sdfから読み込み、モデル座標系での
+    全衝突形状を三角形 (N,3,3) にする(<mesh>/<box>対応)。"""
     if model_name in cache:
         return cache[model_name]
     model_dir = os.path.join(models_root, model_name)
     sdf = strip_ns(ET.parse(os.path.join(model_dir, 'model.sdf')).getroot())
     model_el = sdf.find('model')
-    m_model = pose_matrix((model_el.findtext('pose') or ''))
-    result = []
-    for link in model_el.findall('link'):
-        m_link = m_model @ pose_matrix(link.findtext('pose') or '')
-        for col in link.findall('collision'):
-            m_col = m_link @ pose_matrix(col.findtext('pose') or '')
-            mesh = col.find('./geometry/mesh')
-            if mesh is None:
-                print(f'  [skip] {model_name}: mesh以外のcollisionは未対応', file=sys.stderr)
-                continue
-            scale = [float(x) for x in (mesh.findtext('scale') or '1 1 1').split()]
-            path = resolve_uri(mesh.findtext('uri'), model_dir, models_root)
-            tri = load_dae_triangles(path) * np.array(scale)
-            if len(tri) == 0:
-                continue
-            flat = np.hstack([tri.reshape(-1, 3), np.ones((tri.shape[0] * 3, 1))])
-            result.append((flat @ m_col.T)[:, :3].reshape(-1, 3, 3))
-    cache[model_name] = np.concatenate(result, axis=0) if result else np.zeros((0, 3, 3))
+    if model_el is None:
+        # sun(太陽光源)のような<light>のみのmodel.sdfは衝突形状を持たない
+        print(f'  [skip] {model_name}: <model>要素なし(光源など衝突なしと判断)', file=sys.stderr)
+        cache[model_name] = np.zeros((0, 3, 3))
+        return cache[model_name]
+    cache[model_name] = collision_triangles_from_model_el(model_el, model_dir, models_root)
     return cache[model_name]
 
 
@@ -243,27 +282,52 @@ def main():
         world = world.find('world')
     cache = {}
     all_segs = []
-    # <include> はワールド直下のものと、<model><include/><pose/></model> の形で
-    # 包まれたもの(AWSワールドはこちら。poseは外側の<model>側にある)の両方がある
-    placements = []
+    # モデルの出現形態は3通りある:
+    #  1. ワールド直下の<include> (素のworld.worldなど)
+    #  2. <model><include/><pose/></model>に包まれたもの(AWSワールド。
+    #     poseは外側の<model>側にある)
+    #  3. ワールドに直接<link>ごと書かれた<model>(willowgarage.worldの
+    #     safety_fenceなど。<include>を経由しないのでmodels_rootへの
+    #     解決は不要、モデル自体の座標がそのままワールド座標)
+    placements = []  # (name, world_frame_triangles)
     for inc in world.findall('include'):
-        placements.append((inc, pose_matrix(inc.findtext('pose') or '')))
-    for mdl in world.findall('model'):
-        outer = pose_matrix(mdl.findtext('pose') or '')
-        for inc in mdl.findall('include'):
-            placements.append((inc, outer @ pose_matrix(inc.findtext('pose') or '')))
-    for inc, m in placements:
         uri = inc.findtext('uri')
         if not uri or not uri.startswith('model://'):
             continue
         name = uri[len('model://'):]
+        m = pose_matrix(inc.findtext('pose') or '')
         tris = model_collision_triangles(name, args.models, cache)
         if len(tris) == 0:
             continue
         flat = np.hstack([tris.reshape(-1, 3), np.ones((tris.shape[0] * 3, 1))])
-        wt = (flat @ m.T)[:, :3].reshape(-1, 3, 3)
+        placements.append((name, (flat @ m.T)[:, :3].reshape(-1, 3, 3)))
+
+    for mdl in world.findall('model'):
+        outer = pose_matrix(mdl.findtext('pose') or '')
+        incs = mdl.findall('include')
+        if incs:
+            for inc in incs:
+                uri = inc.findtext('uri')
+                if not uri or not uri.startswith('model://'):
+                    continue
+                name = uri[len('model://'):]
+                m = outer @ pose_matrix(inc.findtext('pose') or '')
+                tris = model_collision_triangles(name, args.models, cache)
+                if len(tris) == 0:
+                    continue
+                flat = np.hstack([tris.reshape(-1, 3), np.ones((tris.shape[0] * 3, 1))])
+                placements.append((name, (flat @ m.T)[:, :3].reshape(-1, 3, 3)))
+        elif mdl.findall('link'):
+            # worldに直書きされたモデル(例: safety_fence)。既にワールド座標。
+            name = mdl.get('name', '(unnamed)')
+            tris = collision_triangles_from_model_el(
+                mdl, os.path.dirname(os.path.abspath(args.world)), args.models)
+            if len(tris):
+                placements.append((name, tris))
+
+    for name, wt in placements:
         segs = slice_segments(wt, args.z)
-        print(f'{name:55s} tris={len(tris):5d} segs@z={args.z}: {len(segs)}')
+        print(f'{name:55s} tris={len(wt):5d} segs@z={args.z}: {len(segs)}')
         if len(segs):
             all_segs.append(segs)
     if not all_segs:
