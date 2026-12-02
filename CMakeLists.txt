@@ -11,6 +11,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # ==================== Find Dependencies ====================
 find_package(ament_cmake REQUIRED)
+find_package(ament_cmake_python REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
@@ -27,6 +28,11 @@ find_package(cv_bridge REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(PCL REQUIRED COMPONENTS common search kdtree segmentation)
+
+# switch_logic.py 等(ROS非依存のPythonモジュール)を share ではなく site-packages 相当に
+# インストールし、scripts/ の実行ファイルや他パッケージから `import multi_explore_mapping...`
+# できるようにする。
+ament_python_install_package(${PROJECT_NAME})
 
 # ==================== Include Directories ====================
 include_directories(include)
@@ -247,6 +253,10 @@ if(BUILD_TESTING)
   )
   target_link_libraries(test_gap_extraction gap_extraction_lib)
   ament_target_dependencies(test_gap_extraction sensor_msgs)
+
+  # switch_logic.py (探査モード切り替えの判定ロジック、ROS非依存)の単体テスト
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_switch_logic test/test_switch_logic.py)
 endif()
 
 ament_package()

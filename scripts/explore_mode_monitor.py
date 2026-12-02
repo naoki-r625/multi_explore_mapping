@@ -2,9 +2,12 @@
 """
 Explore Mode Monitor
 ====================
-ロボットごとに /<robot>/map の既知セル数(-1以外)の増加量を監視し、
-window_sec あたりの増加量が min_increase_cells を sustained_checks 回
+ロボットごとに /<robot>/map の既知セル数(-1以外)の増加量(または既知面積の
+増加速度)を監視し、window_sec あたりの増加が閾値を sustained_checks 回
 連続で下回ったら、そのロボット名を含むマーカー行を stdout に出力する。
+
+判定ロジック本体は multi_explore_mapping.switch_logic.SwitchMonitor(ROS非依存)に
+切り出してある。オフライン解析ツールも同じモジュールを使うことで、同じ判定を再現する。
 
 adaptive_explore.launch.py 側がこの stdout を監視し、対象ロボットの
 sensor_explore_node を停止して Nav2 + frontier_explore_node を起動する
@@ -15,7 +18,8 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data, QoSProfile, DurabilityPolicy, ReliabilityPolicy
 from nav_msgs.msg import OccupancyGrid
 from std_msgs.msg import String
-from collections import deque
+
+from multi_explore_mapping.switch_logic import MonitorParams, SwitchMonitor, count_known, known_area
 
 # Latched QoS: late subscribers (e.g. rosbag recording started mid-run) still
 # receive the last published value immediately.
@@ -36,21 +40,35 @@ class ExploreModeMonitor(Node):
         self.declare_parameter('window_sec', 60.0)
         self.declare_parameter('check_period_sec', 5.0)
         self.declare_parameter('min_increase_cells', 300.0)
+        # > 0 なら既知面積の増加速度 [m^2/s] で判定する(min_increase_cells は無視)。
+        # <= 0 (既定) なら従来どおり min_increase_cells(窓あたりの既知セル増加数)で判定する。
+        self.declare_parameter('min_increase_rate', 0.0)
         self.declare_parameter('warmup_sec', 30.0)
         self.declare_parameter('sustained_checks', 3)
 
         self.robots = list(self.get_parameter('robot_names').value)
-        self.window_sec = self.get_parameter('window_sec').value
-        self.min_increase = self.get_parameter('min_increase_cells').value
-        self.warmup_sec = self.get_parameter('warmup_sec').value
-        self.sustained_checks = self.get_parameter('sustained_checks').value
+        window_sec = self.get_parameter('window_sec').value
         check_period = self.get_parameter('check_period_sec').value
+        warmup_sec = self.get_parameter('warmup_sec').value
+        sustained_checks = self.get_parameter('sustained_checks').value
+        min_increase_cells = self.get_parameter('min_increase_cells').value
+        min_increase_rate = self.get_parameter('min_increase_rate').value
 
+        if min_increase_rate > 0.0:
+            mode, threshold, unit = 'rate', min_increase_rate, 'm^2/s'
+        else:
+            mode, threshold, unit = 'cells', min_increase_cells, f'cells/{window_sec:.0f}s'
+
+        self._params = MonitorParams(
+            window_sec=window_sec, check_period_sec=check_period, warmup_sec=warmup_sec,
+            sustained_checks=sustained_checks, mode=mode, threshold=threshold,
+        )
+        self._window_sec = window_sec
+        self._sustained_checks = sustained_checks
+
+        start_time = self._now()
+        self._monitors = {r: SwitchMonitor(self._params, start_time) for r in self.robots}
         self._latest_map = {r: None for r in self.robots}
-        self._history = {r: deque() for r in self.robots}  # [(t, known_count), ...]
-        self._low_streak = {r: 0 for r in self.robots}
-        self._switched = {r: False for r in self.robots}
-        self._start_time = self._now()
 
         # /{robot}/explore_mode: "sensor" → "frontier" (latched, rosbag-recordable)
         self._mode_pubs = {}
@@ -69,9 +87,9 @@ class ExploreModeMonitor(Node):
 
         self.create_timer(check_period, self._check)
         self.get_logger().info(
-            f'explore_mode_monitor: watching {self.robots}, '
-            f'window={self.window_sec}s threshold={self.min_increase}cells '
-            f'warmup={self.warmup_sec}s sustained={self.sustained_checks}'
+            f'explore_mode_monitor: watching {self.robots}, mode={mode} '
+            f'window={window_sec}s threshold={threshold}{unit} '
+            f'warmup={warmup_sec}s sustained={sustained_checks}'
         )
 
     def _now(self) -> float:
@@ -82,45 +100,33 @@ class ExploreModeMonitor(Node):
 
     def _check(self):
         now = self._now()
-        if now - self._start_time < self.warmup_sec:
-            return
 
         for r in self.robots:
-            if self._switched[r]:
+            monitor = self._monitors[r]
+            if monitor.has_switched:
                 continue
             msg = self._latest_map[r]
-            if msg is None:
-                continue
 
-            known = sum(1 for c in msg.data if c != -1)
-            hist = self._history[r]
-            hist.append((now, known))
-            cutoff = now - self.window_sec
-            while len(hist) > 1 and hist[0][0] < cutoff:
-                hist.popleft()
+            known = None
+            area = None
+            if msg is not None:
+                known = count_known(msg.data)
+                area = known_area(known, msg.info.resolution)
 
-            oldest_t, oldest_known = hist[0]
-            if now - oldest_t < self.window_sec * 0.8:
-                continue  # 十分な履歴が溜まるまで判定しない
+            result = monitor.step(now, known_cells=known, known_area_m2=area)
 
-            increase = known - oldest_known
-            if increase < self.min_increase:
-                self._low_streak[r] += 1
-            else:
-                self._low_streak[r] = 0
+            if result.value is not None:
+                self.get_logger().debug(
+                    f'{r}: known={known} area={area} value={result.value:.3f} '
+                    f'streak={result.streak}/{self._sustained_checks}'
+                )
 
-            self.get_logger().debug(
-                f'{r}: known={known} increase={increase:.0f}/{self.window_sec:.0f}s '
-                f'streak={self._low_streak[r]}/{self.sustained_checks}'
-            )
-
-            if self._low_streak[r] >= self.sustained_checks:
-                self._switched[r] = True
+            if result.switched:
                 self.get_logger().warn(
                     f'{r}: area growth below threshold -> switching to frontier mode'
                 )
-                msg = String(); msg.data = 'frontier'
-                self._mode_pubs[r].publish(msg)
+                mode_msg = String(); mode_msg.data = 'frontier'
+                self._mode_pubs[r].publish(mode_msg)
                 print(SWITCH_MARKER.format(r), flush=True)
 
 
