@@ -1,17 +1,72 @@
-<?xml version="1.0" ?>
-<sdf version="1.6">
-  <world name="edit_map_world">
-
-    <include>
-      <uri>model://sun</uri>
-    </include>
-
-    <include>
-      <uri>model://ground_plane</uri>
-    </include>
-
-    <physics type="ode">
-      <real_time_update_rate>1000.0</real_time_update_rate>
+<sdf version='1.7'>
+  <world name='edit_map_world'>
+    <light name='sun' type='directional'>
+      <cast_shadows>1</cast_shadows>
+      <pose>0 0 10 0 -0 0</pose>
+      <diffuse>0.8 0.8 0.8 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <attenuation>
+        <range>1000</range>
+        <constant>0.9</constant>
+        <linear>0.01</linear>
+        <quadratic>0.001</quadratic>
+      </attenuation>
+      <direction>-0.5 0.1 -0.9</direction>
+      <spot>
+        <inner_angle>0</inner_angle>
+        <outer_angle>0</outer_angle>
+        <falloff>0</falloff>
+      </spot>
+    </light>
+    <model name='ground_plane'>
+      <static>1</static>
+      <link name='link'>
+        <collision name='collision'>
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>100 100</size>
+            </plane>
+          </geometry>
+          <surface>
+            <friction>
+              <ode>
+                <mu>100</mu>
+                <mu2>50</mu2>
+              </ode>
+              <torsional>
+                <ode/>
+              </torsional>
+            </friction>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+          </surface>
+          <max_contacts>10</max_contacts>
+        </collision>
+        <visual name='visual'>
+          <cast_shadows>0</cast_shadows>
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>100 100</size>
+            </plane>
+          </geometry>
+          <material>
+            <script>
+              <uri>file://media/materials/scripts/gazebo.material</uri>
+              <name>Gazebo/Grey</name>
+            </script>
+          </material>
+        </visual>
+        <self_collide>0</self_collide>
+        <enable_wind>0</enable_wind>
+        <kinematic>0</kinematic>
+      </link>
+    </model>
+    <physics type='ode'>
+      <real_time_update_rate>1000</real_time_update_rate>
       <max_step_size>0.001</max_step_size>
       <real_time_factor>1</real_time_factor>
       <ode>
@@ -19,311 +74,934 @@
           <type>quick</type>
           <iters>150</iters>
           <precon_iters>0</precon_iters>
-          <sor>1.400000</sor>
+          <sor>1.4</sor>
           <use_dynamic_moi_rescaling>1</use_dynamic_moi_rescaling>
         </solver>
         <constraints>
-          <cfm>0.00001</cfm>
+          <cfm>1e-05</cfm>
           <erp>0.2</erp>
-          <contact_max_correcting_vel>2000.000000</contact_max_correcting_vel>
-          <contact_surface_layer>0.01000</contact_surface_layer>
+          <contact_max_correcting_vel>2000</contact_max_correcting_vel>
+          <contact_surface_layer>0.01</contact_surface_layer>
         </constraints>
       </ode>
     </physics>
-
-    <model name="walls">
-      <static>true</static>
-      <link name="link">
-        <visual name="v0">
-          <pose>19.5750 13.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>46.6000 0.1000 2.0000</size></box></geometry>
+    <model name='walls'>
+      <static>1</static>
+      <link name='link'>
+        <visual name='v0'>
+          <pose>19.575 13.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>46.6 0.1 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v1">
-          <pose>-3.6750 12.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 1.9500 2.0000</size></box></geometry>
+        <visual name='v1'>
+          <pose>-3.675 12 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 1.95 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v2">
-          <pose>27.2250 10.9750 1.0000 0 0 0</pose>
-          <geometry><box><size>8.2000 0.1000 2.0000</size></box></geometry>
+        <visual name='v2'>
+          <pose>27.225 10.975 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>8.2 0.1 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v3">
-          <pose>37.6250 10.9750 1.0000 0 0 0</pose>
-          <geometry><box><size>7.7000 0.1000 2.0000</size></box></geometry>
+        <visual name='v3'>
+          <pose>37.625 10.975 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>7.7 0.1 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v4">
-          <pose>15.2000 10.9750 1.0000 0 0 0</pose>
-          <geometry><box><size>14.4500 0.1000 2.0000</size></box></geometry>
+        <visual name='v4'>
+          <pose>15.2 10.975 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>14.45 0.1 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v5">
-          <pose>1.0750 10.9750 1.0000 0 0 0</pose>
-          <geometry><box><size>9.6000 0.1000 2.0000</size></box></geometry>
+        <visual name='v5'>
+          <pose>1.075 10.975 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>9.6 0.1 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v6">
-          <pose>13.5250 6.7750 1.0000 0 0 0</pose>
-          <geometry><box><size>2.7000 0.1000 2.0000</size></box></geometry>
+        <visual name='v6'>
+          <pose>13.525 6.775 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>2.7 0.1 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v7">
-          <pose>22.3750 6.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 9.8500 2.0000</size></box></geometry>
+        <visual name='v7'>
+          <pose>22.375 6 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 9.85 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v8">
-          <pose>33.8250 6.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 9.8500 2.0000</size></box></geometry>
+        <visual name='v8'>
+          <pose>33.825 6 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 9.85 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v9">
-          <pose>5.8250 6.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 9.8500 2.0000</size></box></geometry>
+        <visual name='v9'>
+          <pose>5.825 6 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 9.85 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v10">
-          <pose>31.2750 6.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 9.8500 2.0000</size></box></geometry>
+        <visual name='v10'>
+          <pose>31.275 6 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 9.85 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v11">
-          <pose>8.0250 6.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 9.8500 2.0000</size></box></geometry>
+        <visual name='v11'>
+          <pose>8.025 6 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 9.85 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v12">
-          <pose>41.4250 6.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 9.8500 2.0000</size></box></geometry>
+        <visual name='v12'>
+          <pose>41.425 6 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 9.85 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v13">
-          <pose>23.1750 6.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 9.8500 2.0000</size></box></geometry>
+        <visual name='v13'>
+          <pose>23.175 6 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 9.85 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v14">
-          <pose>12.2250 3.9000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 5.6500 2.0000</size></box></geometry>
+        <visual name='v14'>
+          <pose>12.225 3.9 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 5.65 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v15">
-          <pose>14.8250 3.9000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 5.6500 2.0000</size></box></geometry>
+        <visual name='v15'>
+          <pose>14.825 3.9 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 5.65 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v16">
-          <pose>27.2250 1.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>8.2000 0.1000 2.0000</size></box></geometry>
+        <visual name='v16'>
+          <pose>27.225 1.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>8.2 0.1 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v17">
-          <pose>10.1250 1.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>4.3000 0.1000 2.0000</size></box></geometry>
+        <visual name='v17'>
+          <pose>10.125 1.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>4.3 0.1 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v18">
-          <pose>37.6250 1.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>7.7000 0.1000 2.0000</size></box></geometry>
+        <visual name='v18'>
+          <pose>37.625 1.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>7.7 0.1 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v19">
-          <pose>1.0750 1.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>9.6000 0.1000 2.0000</size></box></geometry>
+        <visual name='v19'>
+          <pose>1.075 1.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>9.6 0.1 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v20">
-          <pose>18.6000 1.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>7.6500 0.1000 2.0000</size></box></geometry>
+        <visual name='v20'>
+          <pose>18.6 1.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>7.65 0.1 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v21">
-          <pose>42.8250 6.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 13.9000 2.0000</size></box></geometry>
+        <visual name='v21'>
+          <pose>42.825 6.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 13.9 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v22">
-          <pose>-3.6750 0.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 1.9000 2.0000</size></box></geometry>
+        <visual name='v22'>
+          <pose>-3.675 0.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 1.9 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <visual name="v23">
-          <pose>19.5750 -0.9750 1.0000 0 0 0</pose>
-          <geometry><box><size>46.6000 0.1000 2.0000</size></box></geometry>
+        <visual name='v23'>
+          <pose>19.575 -0.975 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>46.6 0.1 2</size>
+            </box>
+          </geometry>
           <material>
             <ambient>0.3 0.3 0.3 1</ambient>
             <diffuse>0.3 0.3 0.3 1</diffuse>
           </material>
         </visual>
-        <collision name="c0">
-          <pose>19.5750 13.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>46.6000 0.1000 2.0000</size></box></geometry>
+        <collision name='c0'>
+          <pose>19.575 13.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>46.6 0.1 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c1">
-          <pose>-3.6750 12.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 1.9500 2.0000</size></box></geometry>
+        <collision name='c1'>
+          <pose>-3.675 12 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 1.95 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c2">
-          <pose>27.2250 10.9750 1.0000 0 0 0</pose>
-          <geometry><box><size>8.2000 0.1000 2.0000</size></box></geometry>
+        <collision name='c2'>
+          <pose>27.225 10.975 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>8.2 0.1 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c3">
-          <pose>37.6250 10.9750 1.0000 0 0 0</pose>
-          <geometry><box><size>7.7000 0.1000 2.0000</size></box></geometry>
+        <collision name='c3'>
+          <pose>37.625 10.975 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>7.7 0.1 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c4">
-          <pose>15.2000 10.9750 1.0000 0 0 0</pose>
-          <geometry><box><size>14.4500 0.1000 2.0000</size></box></geometry>
+        <collision name='c4'>
+          <pose>15.2 10.975 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>14.45 0.1 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c5">
-          <pose>1.0750 10.9750 1.0000 0 0 0</pose>
-          <geometry><box><size>9.6000 0.1000 2.0000</size></box></geometry>
+        <collision name='c5'>
+          <pose>1.075 10.975 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>9.6 0.1 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c6">
-          <pose>13.5250 6.7750 1.0000 0 0 0</pose>
-          <geometry><box><size>2.7000 0.1000 2.0000</size></box></geometry>
+        <collision name='c6'>
+          <pose>13.525 6.775 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>2.7 0.1 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c7">
-          <pose>22.3750 6.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 9.8500 2.0000</size></box></geometry>
+        <collision name='c7'>
+          <pose>22.375 6 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 9.85 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c8">
-          <pose>33.8250 6.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 9.8500 2.0000</size></box></geometry>
+        <collision name='c8'>
+          <pose>33.825 6 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 9.85 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c9">
-          <pose>5.8250 6.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 9.8500 2.0000</size></box></geometry>
+        <collision name='c9'>
+          <pose>5.825 6 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 9.85 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c10">
-          <pose>31.2750 6.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 9.8500 2.0000</size></box></geometry>
+        <collision name='c10'>
+          <pose>31.275 6 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 9.85 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c11">
-          <pose>8.0250 6.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 9.8500 2.0000</size></box></geometry>
+        <collision name='c11'>
+          <pose>8.025 6 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 9.85 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c12">
-          <pose>41.4250 6.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 9.8500 2.0000</size></box></geometry>
+        <collision name='c12'>
+          <pose>41.425 6 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 9.85 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c13">
-          <pose>23.1750 6.0000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 9.8500 2.0000</size></box></geometry>
+        <collision name='c13'>
+          <pose>23.175 6 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 9.85 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c14">
-          <pose>12.2250 3.9000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 5.6500 2.0000</size></box></geometry>
+        <collision name='c14'>
+          <pose>12.225 3.9 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 5.65 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c15">
-          <pose>14.8250 3.9000 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 5.6500 2.0000</size></box></geometry>
+        <collision name='c15'>
+          <pose>14.825 3.9 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 5.65 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c16">
-          <pose>27.2250 1.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>8.2000 0.1000 2.0000</size></box></geometry>
+        <collision name='c16'>
+          <pose>27.225 1.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>8.2 0.1 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c17">
-          <pose>10.1250 1.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>4.3000 0.1000 2.0000</size></box></geometry>
+        <collision name='c17'>
+          <pose>10.125 1.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>4.3 0.1 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c18">
-          <pose>37.6250 1.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>7.7000 0.1000 2.0000</size></box></geometry>
+        <collision name='c18'>
+          <pose>37.625 1.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>7.7 0.1 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c19">
-          <pose>1.0750 1.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>9.6000 0.1000 2.0000</size></box></geometry>
+        <collision name='c19'>
+          <pose>1.075 1.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>9.6 0.1 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c20">
-          <pose>18.6000 1.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>7.6500 0.1000 2.0000</size></box></geometry>
+        <collision name='c20'>
+          <pose>18.6 1.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>7.65 0.1 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c21">
-          <pose>42.8250 6.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 13.9000 2.0000</size></box></geometry>
+        <collision name='c21'>
+          <pose>42.825 6.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 13.9 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c22">
-          <pose>-3.6750 0.0250 1.0000 0 0 0</pose>
-          <geometry><box><size>0.1000 1.9000 2.0000</size></box></geometry>
+        <collision name='c22'>
+          <pose>-3.675 0.025 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>0.1 1.9 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
-        <collision name="c23">
-          <pose>19.5750 -0.9750 1.0000 0 0 0</pose>
-          <geometry><box><size>46.6000 0.1000 2.0000</size></box></geometry>
+        <collision name='c23'>
+          <pose>19.575 -0.975 1 0 -0 0</pose>
+          <geometry>
+            <box>
+              <size>46.6 0.1 2</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
         </collision>
+        <self_collide>0</self_collide>
+        <enable_wind>0</enable_wind>
+        <kinematic>0</kinematic>
       </link>
     </model>
-
+    <gravity>0 0 -9.8</gravity>
+    <magnetic_field>6e-06 2.3e-05 -4.2e-05</magnetic_field>
+    <atmosphere type='adiabatic'/>
+    <scene>
+      <ambient>0.4 0.4 0.4 1</ambient>
+      <background>0.7 0.7 0.7 1</background>
+      <shadows>1</shadows>
+    </scene>
+    <audio>
+      <device>default</device>
+    </audio>
+    <wind/>
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <latitude_deg>0</latitude_deg>
+      <longitude_deg>0</longitude_deg>
+      <elevation>0</elevation>
+      <heading_deg>0</heading_deg>
+    </spherical_coordinates>
+    <model name='unit_box'>
+      <pose>15.4067 12.3017 0.5 0 -0 0</pose>
+      <link name='link'>
+        <inertial>
+          <mass>1</mass>
+          <inertia>
+            <ixx>0.166667</ixx>
+            <ixy>0</ixy>
+            <ixz>0</ixz>
+            <iyy>0.166667</iyy>
+            <iyz>0</iyz>
+            <izz>0.166667</izz>
+          </inertia>
+          <pose>0 0 0 0 -0 0</pose>
+        </inertial>
+        <collision name='collision'>
+          <geometry>
+            <box>
+              <size>1 1.00004 1</size>
+            </box>
+          </geometry>
+          <max_contacts>10</max_contacts>
+          <surface>
+            <contact>
+              <ode/>
+            </contact>
+            <bounce/>
+            <friction>
+              <torsional>
+                <ode/>
+              </torsional>
+              <ode/>
+            </friction>
+          </surface>
+        </collision>
+        <visual name='visual'>
+          <geometry>
+            <box>
+              <size>1 1.00004 1</size>
+            </box>
+          </geometry>
+          <material>
+            <script>
+              <name>Gazebo/Grey</name>
+              <uri>file://media/materials/scripts/gazebo.material</uri>
+            </script>
+          </material>
+        </visual>
+        <self_collide>0</self_collide>
+        <enable_wind>0</enable_wind>
+        <kinematic>0</kinematic>
+      </link>
+    </model>
+    <state world_name='edit_map_world'>
+      <sim_time>180 909000000</sim_time>
+      <real_time>70 674572824</real_time>
+      <wall_time>1796208943 98700984</wall_time>
+      <iterations>70014</iterations>
+      <model name='ground_plane'>
+        <pose>0 0 0 0 -0 0</pose>
+        <scale>1 1 1</scale>
+        <link name='link'>
+          <pose>0 0 0 0 -0 0</pose>
+          <velocity>0 0 0 0 -0 0</velocity>
+          <acceleration>0 0 0 0 -0 0</acceleration>
+          <wrench>0 0 0 0 -0 0</wrench>
+        </link>
+      </model>
+      <model name='unit_box'>
+        <pose>15.4067 12.9614 0.5 0 -0 0</pose>
+        <scale>1 0.027223 1</scale>
+        <link name='link'>
+          <pose>15.4067 12.9614 0.5 0 -0 0</pose>
+          <velocity>0 0 0 0 -0 0</velocity>
+          <acceleration>-0 0 -0 0 -0 0</acceleration>
+          <wrench>-0 0 -0 0 -0 0</wrench>
+        </link>
+      </model>
+      <model name='walls'>
+        <pose>0 0 0 0 -0 0</pose>
+        <scale>1 1 1</scale>
+        <link name='link'>
+          <pose>0 0 0 0 -0 0</pose>
+          <velocity>0 0 0 0 -0 0</velocity>
+          <acceleration>0 0 0 0 -0 0</acceleration>
+          <wrench>0 0 0 0 -0 0</wrench>
+        </link>
+      </model>
+      <light name='sun'>
+        <pose>0 0 10 0 -0 0</pose>
+      </light>
+    </state>
+    <gui fullscreen='0'>
+      <camera name='user_camera'>
+        <pose>1.03703 -1.79165 6.58209 0 1.2538 1.55221</pose>
+        <view_controller>orbit</view_controller>
+        <projection_type>perspective</projection_type>
+      </camera>
+    </gui>
   </world>
 </sdf>

@@ -74,9 +74,9 @@ FRONTIER_PARAMS = {
 
 MONITOR_PARAMS = {
     'use_sim_time':       True,
-    'window_sec':         10.0,
+    'window_sec':         15.0,
     'check_period_sec':    5.0,
-    'min_increase_cells': 1000.0,  # 環境・地図解像度に応じて要調整
+    'min_increase_cells': 1500.0,  # 環境・地図解像度に応じて要調整
     'warmup_sec':         30.0,
     'sustained_checks':    3,
 }
