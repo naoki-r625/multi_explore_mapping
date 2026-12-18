@@ -12,14 +12,14 @@ This node monitors:
 """
 
 from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
-def generate_launch_description():
-    """
-    Generate launch description for the exploration supervisor
-    """
-    
+def launch_setup(context, *args, **kwargs):
+    num_robots = int(LaunchConfiguration('num_robots').perform(context))
+
     # ==================== Explore Supervisor Node ====================
     supervisor_node = Node(
         package='multi_explore_mapping',
@@ -28,12 +28,20 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'use_sim_time': True,
-            'num_robots': 2,                    # Number of robots in system
+            'num_robots': num_robots,
             'loop_rate_hz': 1.0,               # Monitoring frequency (1 Hz)
             'merge_timeout_sec': 10.0,         # Timeout for robot inactivity
         }]
     )
 
+    return [supervisor_node]
+
+
+def generate_launch_description():
+    """
+    Generate launch description for the exploration supervisor
+    """
     return LaunchDescription([
-        supervisor_node,
+        DeclareLaunchArgument('num_robots', default_value='2', description='起動するロボット台数'),
+        OpaqueFunction(function=launch_setup),
     ])

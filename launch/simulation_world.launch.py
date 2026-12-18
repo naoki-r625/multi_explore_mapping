@@ -11,20 +11,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 from ament_index_python.packages import get_package_share_directory
 
-
-# aws / custom ワールド用の既定スポーン配置 (先頭 num_robots 台を使う)
-DEFAULT_ROBOT_POSES = [
-    (1.0, 0.0, 0.0),
-    (0.0, 0.0, 0.0),
-    #(0.0,  2.0, 0.0),
-    #(0.0, -2.0, 0.0),
-    #(-10.0,-10.0,0.0),
-    #(-10.0,-15.0,0.0),
-    (2.0,  0.0, 0.0),
-    (-2.0, 0.0, 0.0),
-    (2.0,  2.0, 0.0),
-    (2.0, -2.0, 0.0),
-]
+from multi_explore_mapping.nav2_launch_common import default_robot_poses
 
 
 def _prepend_env(var, paths):
@@ -178,11 +165,9 @@ def launch_setup(context, *args, **kwargs):
         world_path = os.path.join(pkg_my_mapping, 'worlds', 'no_roof_small_warehouse_clear.world')
 
     if poses is None:
-        poses = DEFAULT_ROBOT_POSES[:num_robots]
-        if len(poses) < num_robots:
-            raise RuntimeError(
-                f'num_robots={num_robots} 台分の既定スポーン座標がありません '
-                f'(最大 {len(DEFAULT_ROBOT_POSES)})')
+        # 2台分はこれまでと同じ座標(互換維持)。3台目以降は
+        # nav2_launch_common が原点を中心に外側へ広げる格子状配置を自動生成する。
+        poses = default_robot_poses(num_robots)
 
     robots = [(f'robot_{i + 1}', robot_model, x, y, yaw)
               for i, (x, y, yaw) in enumerate(poses)]

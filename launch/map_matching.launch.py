@@ -1,9 +1,22 @@
 from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, OpaqueFunction, TimerAction
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-from launch.actions import TimerAction
+
+from multi_explore_mapping.nav2_launch_common import robot_names, default_robot_poses
 
 
-def generate_launch_description():
+def launch_setup(context, *args, **kwargs):
+    num_robots = int(LaunchConfiguration('num_robots').perform(context))
+
+    names = robot_names(num_robots)
+    # simulation_world.launch.py と同じスポーン位置生成ロジックを使う。
+    # ICPの初期位置はこのスポーン座標と一致させる必要がある。
+    poses = default_robot_poses(num_robots)
+    init_x   = [p[0] for p in poses]
+    init_y   = [p[1] for p in poses]
+    init_yaw = [p[2] for p in poses]
+
     icp_matching_node = Node(
         package='multi_explore_mapping',
         executable='icp_map_matching_node',
@@ -11,14 +24,10 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'use_sim_time': True,
-            # ロボット初期位置 (simulation_world.launch.py の spawn 位置と一致させる)
-            # robot_1: (3, 0), robot_2: (-3, 0)
-            'robot_1_init_x':   0.0,
-            'robot_1_init_y':   0.0,
-            'robot_1_init_yaw': 0.0,
-            'robot_2_init_x':   0.0,
-            'robot_2_init_y':   0.0,
-            'robot_2_init_yaw': 0.0,
+            'robot_names': names,
+            'init_x':       init_x,
+            'init_y':       init_y,
+            'init_yaw':     init_yaw,
             # ICP パラメータ
             'max_icp_iterations':        50,
             'icp_convergence_threshold': 0.05,  # メートル単位
@@ -34,9 +43,17 @@ def generate_launch_description():
     )
 
     # SLAM が安定してからマッチングを開始
-    delayed_icp = TimerAction(
-        period=10.0,
-        actions=[icp_matching_node]
-    )
+    delayed_icp = TimerAction(period=10.0, actions=[icp_matching_node])
 
-    return LaunchDescription([delayed_icp])
+    return [delayed_icp]
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument(
+            'num_robots',
+            default_value='2',
+            description='統合するロボット台数 (simulation_world.launch.py と合わせる)'
+        ),
+        OpaqueFunction(function=launch_setup),
+    ])

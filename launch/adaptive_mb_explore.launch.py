@@ -19,17 +19,23 @@ adaptive_explore.launch.pyとの構造上の違い:
 
 単体で使いたい場合は sensor_mb_explore.launch.py / frontier_explore.launch.py
 をこのファイルとは別に個別起動できる(このファイルはそれらに依存しない)。
+
+ロボット台数は num_robots launch引数で指定する(可変N台対応)。
+Nav2パラメータは config/nav2_shared_params.yaml (全ロボット共通) +
+nav2_launch_common が生成するロボットごとの小さな上書きyamlを使う。
 """
 import os
 from launch import LaunchDescription
-from launch.actions import EmitEvent, RegisterEventHandler, TimerAction
+from launch.actions import (DeclareLaunchArgument, EmitEvent, OpaqueFunction,
+                             RegisterEventHandler, TimerAction)
 from launch.event_handlers import OnProcessIO
 from launch.events import matches_action
 from launch.events.process import ShutdownProcess
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from ament_index_python.packages import get_package_share_directory
 
-TF_REMAP = [('tf', '/tf'), ('tf_static', '/tf_static')]
+from multi_explore_mapping.nav2_launch_common import TF_REMAP, robot_names, make_nav2_nodes
 
 # センサーベース探査(ギャップ検出)のパラメータ。sensor_mb_explore.launch.py
 # と同じ(linear_speed/angular_speedはcmd_vel直接制御用だったのでここでは不要)。
@@ -49,7 +55,7 @@ SENSOR_MB_PARAMS = {
     'frontier_ttl':        300.0,
     'odom_frame':          'map',
     'global_frame':        'map',
-    'use_voronoi_partition': True,
+    'use_voronoi_partition': False,
     'filter_explored_frontiers': True,
     'merged_map_topic':    '/map',
     'explored_obstacle_threshold': 50,
@@ -69,7 +75,7 @@ FRONTIER_PARAMS = {
     'visualize':         True,
     'blacklist_radius':  1.0,
     'blacklist_clear_sec': 60.0,
-    'use_voronoi_partition': True,
+    'use_voronoi_partition': False,
 }
 
 MONITOR_PARAMS = {
@@ -98,94 +104,23 @@ VORONOI_PARAMS = {
     'hysteresis_margin_m':     3.0,
 }
 
-# Nav2 用パラメータファイルは robot_1 / robot_2 分しか用意されていないため、
-# このファイルもその2台を対象とする(増やす場合は config/ に nav2_robotN_params.yaml を追加)。
-ROBOTS = [
-    ('robot_1', 'nav2_robot1_params.yaml'),
-    ('robot_2', 'nav2_robot2_params.yaml'),
-]
 
+def launch_setup(context, *args, **kwargs):
+    num_robots = int(LaunchConfiguration('num_robots').perform(context))
+    map_mode = LaunchConfiguration('map_mode').perform(context)
 
-def make_nav2_nodes(robot_name: str, params_file: str) -> list:
-    """robot_name ネームスペース用の Nav2 ノード群を生成する。"""
-    # $(find-pkg-share ...) はNode(parameters=[path])のように素のパス文字列
-    # で渡したYAML内では展開されない(launch_rosのParameterFileがデフォルト
-    # allow_substs=Falseで包むため)。実パスはここでPythonで解決してから
-    # bt_navigatorにだけ追加パラメータとして渡す。
-    bt_xml_path = os.path.join(
-        get_package_share_directory('multi_explore_mapping'),
-        'config', 'nav2_bt_fast_fail.xml')
-
-    return [
-        Node(
-            package='nav2_controller',
-            executable='controller_server',
-            name='controller_server',
-            namespace=robot_name,
-            output='screen',
-            parameters=[params_file],
-            remappings=TF_REMAP,
-        ),
-        Node(
-            package='nav2_planner',
-            executable='planner_server',
-            name='planner_server',
-            namespace=robot_name,
-            output='screen',
-            parameters=[params_file],
-            remappings=TF_REMAP,
-        ),
-        Node(
-            package='nav2_bt_navigator',
-            executable='bt_navigator',
-            name='bt_navigator',
-            namespace=robot_name,
-            output='screen',
-            parameters=[params_file, {'default_nav_to_pose_bt_xml': bt_xml_path}],
-            remappings=TF_REMAP,
-        ),
-        Node(
-            package='nav2_behaviors',
-            executable='behavior_server',
-            name='behavior_server',
-            namespace=robot_name,
-            output='screen',
-            parameters=[params_file],
-            remappings=TF_REMAP,
-        ),
-        Node(
-            package='nav2_lifecycle_manager',
-            executable='lifecycle_manager',
-            name='lifecycle_manager_navigation',
-            namespace=robot_name,
-            output='screen',
-            parameters=[{
-                'use_sim_time': True,
-                'autostart': True,
-                'node_names': [
-                    'controller_server',
-                    'planner_server',
-                    'bt_navigator',
-                    'behavior_server',
-                    'global_costmap/global_costmap',
-                    'local_costmap/local_costmap',
-                ],
-            }],
-        ),
-    ]
-
-
-def generate_launch_description():
     pkg_dir = get_package_share_directory('multi_explore_mapping')
+    shared_params_file = os.path.join(pkg_dir, 'config', 'nav2_shared_params.yaml')
+
+    names = robot_names(num_robots)
 
     sensor_mb_nodes = {}
     frontier_nodes = {}
     nav2_actions = []
     launch_actions = []
 
-    for i, (robot, nav2_params_name) in enumerate(ROBOTS):
-        nav2_params_file = os.path.join(pkg_dir, 'config', nav2_params_name)
-        nav2_nodes = make_nav2_nodes(robot, nav2_params_file)
+    for i, robot in enumerate(names):
+        nav2_nodes = make_nav2_nodes(robot, shared_params_file, map_mode=map_mode)
         # robot_2以降のNav2は10秒ずつ遅らせて起動: 同時起動するとbt_navigatorの
         # 初期化が競合してどちらかが失敗するため(frontier_explore.launch.py等と同じ)。
         if i == 0:
@@ -193,7 +128,7 @@ def generate_launch_description():
         else:
             nav2_actions.append(TimerAction(period=10.0 * i, actions=nav2_nodes))
 
-        peer_namespaces = [r for r, _ in ROBOTS if r != robot]
+        peer_namespaces = [r for r in names if r != robot]
 
         sensor_mb_node = Node(
             package='multi_explore_mapping',
@@ -239,7 +174,7 @@ def generate_launch_description():
         executable='explore_mode_monitor.py',
         name='explore_mode_monitor',
         output='screen',
-        parameters=[{**MONITOR_PARAMS, 'robot_names': [r for r, _ in ROBOTS]}],
+        parameters=[{**MONITOR_PARAMS, 'robot_names': names}],
     )
     launch_actions.append(monitor_node)
 
@@ -251,7 +186,7 @@ def generate_launch_description():
         executable='voronoi_partition_node',
         name='voronoi_partition',
         output='screen',
-        parameters=[{**VORONOI_PARAMS, 'robot_names': [r for r, _ in ROBOTS]}],
+        parameters=[{**VORONOI_PARAMS, 'robot_names': names}],
     )
     launch_actions.append(voronoi_node)
 
@@ -290,4 +225,14 @@ def generate_launch_description():
         )
     )
 
-    return LaunchDescription(launch_actions)
+    return launch_actions
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument('num_robots', default_value='2', description='起動するロボット台数'),
+        DeclareLaunchArgument(
+            'map_mode', default_value='merged',
+            description='global_costmapが参照する地図 [merged: icp統合/map | own: 自分のSLAM地図]'),
+        OpaqueFunction(function=launch_setup),
+    ])

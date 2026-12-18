@@ -1,88 +1,22 @@
 import os
 from launch import LaunchDescription
-from launch.actions import TimerAction
+from launch.actions import DeclareLaunchArgument, OpaqueFunction, TimerAction
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from ament_index_python.packages import get_package_share_directory
 
-TF_REMAP = [('tf', '/tf'), ('tf_static', '/tf_static')]
+from multi_explore_mapping.nav2_launch_common import TF_REMAP, robot_names, make_all_nav2_nodes
 
-def make_nav2_nodes(robot_name: str, params_file: str) -> list:
-    """robot_name ネームスペース用の Nav2 ノード群を生成する。"""
-    # $(find-pkg-share ...) はNode(parameters=[path])のように素のパス文字列
-    # で渡したYAML内では展開されない(launch_rosのParameterFileがデフォルト
-    # allow_substs=Falseで包むため)。実パスはここでPythonで解決してから
-    # bt_navigatorにだけ追加パラメータとして渡す。
-    bt_xml_path = os.path.join(
-        get_package_share_directory('multi_explore_mapping'),
-        'config', 'nav2_bt_fast_fail.xml')
 
-    return [
-        Node(
-            package='nav2_controller',
-            executable='controller_server',
-            name='controller_server',
-            namespace=robot_name,
-            output='screen',
-            parameters=[params_file],
-            remappings=TF_REMAP,
-        ),
-        Node(
-            package='nav2_planner',
-            executable='planner_server',
-            name='planner_server',
-            namespace=robot_name,
-            output='screen',
-            parameters=[params_file],
-            remappings=TF_REMAP,
-        ),
-        Node(
-            package='nav2_bt_navigator',
-            executable='bt_navigator',
-            name='bt_navigator',
-            namespace=robot_name,
-            output='screen',
-            parameters=[params_file, {'default_nav_to_pose_bt_xml': bt_xml_path}],
-            remappings=TF_REMAP,
-        ),
-        Node(
-            package='nav2_behaviors',
-            executable='behavior_server',
-            name='behavior_server',
-            namespace=robot_name,
-            output='screen',
-            parameters=[params_file],
-            remappings=TF_REMAP,
-        ),
-        # 3/16修正: global/local_costmap もライフサイクルノードとして起動されるため、マネージャーに明記
-        Node(
-            package='nav2_lifecycle_manager',
-            executable='lifecycle_manager',
-            name='lifecycle_manager_navigation',
-            namespace=robot_name,
-            output='screen',
-            parameters=[{
-                'use_sim_time': True,
-                'autostart': True,
-                'node_names': [
-                    'controller_server',
-                    'planner_server',
-                    'bt_navigator',
-                    'behavior_server',
-                    'global_costmap/global_costmap',
-                    'local_costmap/local_costmap',
-                ],
-            }],
-        ),
-    ]
+def launch_setup(context, *args, **kwargs):
+    num_robots = int(LaunchConfiguration('num_robots').perform(context))
+    map_mode = LaunchConfiguration('map_mode').perform(context)
 
-def generate_launch_description():
     pkg_dir = get_package_share_directory('multi_explore_mapping')
-    nav2_params_r1 = os.path.join(pkg_dir, 'config', 'nav2_robot1_params.yaml')
-    nav2_params_r2 = os.path.join(pkg_dir, 'config', 'nav2_robot2_params.yaml')
+    shared_params_file = os.path.join(pkg_dir, 'config', 'nav2_shared_params.yaml')
 
-    nav2_nodes_r1 = make_nav2_nodes('robot_1', nav2_params_r1)
-    # robot_2のNav2は10秒遅延起動: 同時起動するとbt_navigatorの初期化が競合してどちらかが失敗するため
-    nav2_nodes_r2 = TimerAction(period=10.0, actions=make_nav2_nodes('robot_2', nav2_params_r2))
+    names = robot_names(num_robots)
+    nav2_actions = make_all_nav2_nodes(names, shared_params_file, map_mode=map_mode)
 
     # 共通パラメータ設定
     common_params = {
@@ -100,8 +34,6 @@ def generate_launch_description():
         'use_voronoi_partition': True,
     }
 
-    robot_names = ['robot_1', 'robot_2']
-
     # voronoi_partition_node: 統合地図上でロボットごとの担当領域(Voronoi)を計算し、
     # /<robot>/voronoi_mask として配信する。adaptive_explore.launch.py と同じ設定
     # (詳細は docs/voronoi_partition.md)。
@@ -117,7 +49,7 @@ def generate_launch_description():
         'downsample_factor':         2,
         'obstacle_threshold':       50,
         'hysteresis_margin_m':     3.0,
-        'robot_names':          robot_names,
+        'robot_names':          names,
     }
 
     voronoi_node = Node(
@@ -129,43 +61,41 @@ def generate_launch_description():
     )
 
     # 【重要】トピックを共通の統合マップ(/map)をインフレーションさせた各Nav2グローバルコストマップに変更
-    frontier_r1 = Node(
-        package='multi_explore_mapping',
-        executable='frontier_explore_node',
-        name='frontier_explorer',
-        namespace='robot_1',
-        output='screen',
-        parameters=[{**common_params,
-                     'robot_base_frame': 'robot_1/base_footprint',
-                     'map_topic': '/robot_1/global_costmap/costmap',
-                     'peer_namespaces': ['robot_2']}],
-        remappings=[
-            ('navigate_to_pose', '/robot_1/navigate_to_pose'),
-            *TF_REMAP,
-        ],
-    )
+    frontier_nodes = []
+    for robot in names:
+        peer_namespaces = [r for r in names if r != robot]
+        frontier_nodes.append(
+            Node(
+                package='multi_explore_mapping',
+                executable='frontier_explore_node',
+                name='frontier_explorer',
+                namespace=robot,
+                output='screen',
+                parameters=[{**common_params,
+                             'robot_base_frame': f'{robot}/base_footprint',
+                             'map_topic': f'/{robot}/global_costmap/costmap',
+                             'peer_namespaces': peer_namespaces}],
+                remappings=[
+                    ('navigate_to_pose', f'/{robot}/navigate_to_pose'),
+                    *TF_REMAP,
+                ],
+            )
+        )
 
-    frontier_r2 = Node(
-        package='multi_explore_mapping',
-        executable='frontier_explore_node',
-        name='frontier_explorer',
-        namespace='robot_2',
-        output='screen',
-        parameters=[{**common_params,
-                     'robot_base_frame': 'robot_2/base_footprint',
-                     'map_topic': '/robot_2/global_costmap/costmap',
-                     'peer_namespaces': ['robot_1']}],
-        remappings=[
-            ('navigate_to_pose', '/robot_2/navigate_to_pose'),
-            *TF_REMAP,
-        ],
-    )
+    delayed_frontiers = TimerAction(period=20.0, actions=frontier_nodes)
 
-    delayed_frontiers = TimerAction(period=20.0, actions=[frontier_r1, frontier_r2])
-
-    return LaunchDescription([
-        *nav2_nodes_r1,
-        nav2_nodes_r2,
+    return [
+        *nav2_actions,
         voronoi_node,
         delayed_frontiers,
+    ]
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument('num_robots', default_value='2', description='起動するロボット台数'),
+        DeclareLaunchArgument(
+            'map_mode', default_value='merged',
+            description='global_costmapが参照する地図 [merged: icp統合/map | own: 自分のSLAM地図]'),
+        OpaqueFunction(function=launch_setup),
     ])

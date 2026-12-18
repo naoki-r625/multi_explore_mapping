@@ -14,15 +14,23 @@
 using OccupancyGrid = nav_msgs::msg::OccupancyGrid;
 using PointCloud2   = sensor_msgs::msg::PointCloud2;
 
+// Hub-and-spoke map merging for N robots: robot_names[0] is the fixed
+// reference frame. Every other robot is independently ICP-aligned directly
+// onto that same reference (not onto each other, and not through a chain),
+// so alignment error never compounds across robots the way a sequential
+// chain (2->3->4->...) would. This mirrors the common practical recipe in
+// the multi-robot map-merging literature (pick one map frame as the common
+// reference, register every other map to it) without requiring a full
+// pose-graph optimizer, which would be overkill for this indoor 2D case.
 class ICPMapMatchingNode : public rclcpp::Node {
 public:
     ICPMapMatchingNode() : rclcpp::Node("icp_map_matching") {
-        declare_parameter("robot_1_init_x",   0.0);
-        declare_parameter("robot_1_init_y",   0.0);
-        declare_parameter("robot_1_init_yaw", 0.0);
-        declare_parameter("robot_2_init_x",  0.0);
-        declare_parameter("robot_2_init_y",   0.0);
-        declare_parameter("robot_2_init_yaw", 0.0);
+        declare_parameter("robot_names", std::vector<std::string>{"robot_1", "robot_2"});
+        // init_x/init_y/init_yaw は robot_names と同じ並び順・同じ長さの配列。
+        // robot_names[0] が基準ロボット(常に補正なしで配置される)。
+        declare_parameter("init_x",   std::vector<double>{0.0, 0.0});
+        declare_parameter("init_y",   std::vector<double>{0.0, 0.0});
+        declare_parameter("init_yaw", std::vector<double>{0.0, 0.0});
         declare_parameter("max_icp_iterations",           50);
         declare_parameter("icp_convergence_threshold",    0.05);
         declare_parameter("max_correspondence_distance",  0.5);   // メートル
@@ -38,38 +46,61 @@ public:
         // 統合処理の目標周期。処理が長引いても詰まらないよう、毎回 処理後に再スケジュールする。
         declare_parameter("target_period_sec",            2.0);
 
+        robot_names_ = get_parameter("robot_names").as_string_array();
+        if (robot_names_.empty()) {
+            RCLCPP_ERROR(get_logger(), "robot_names is empty — nothing to merge");
+            robot_names_ = {"robot_1"};
+        }
+        init_poses_ = load_init_poses(robot_names_.size());
+
         map_pub_ = create_publisher<OccupancyGrid>(
             "/map", rclcpp::QoS(rclcpp::KeepLast(1)).transient_local());
 
-        // ボクセルグリッドで均一化した特徴点群を RViz 確認用に配信
-        pub_features_1_ = create_publisher<PointCloud2>(
-            "/icp_matching/robot_1_features", rclcpp::QoS(rclcpp::KeepLast(1)).transient_local());
-        pub_features_2_ = create_publisher<PointCloud2>(
-            "/icp_matching/robot_2_features", rclcpp::QoS(rclcpp::KeepLast(1)).transient_local());
+        // ロボットごとに: マップ購読 + ボクセル均一化済み特徴点群(RViz確認用)配信
+        for (const auto& name : robot_names_) {
+            feature_pubs_.push_back(create_publisher<PointCloud2>(
+                "/icp_matching/" + name + "_features",
+                rclcpp::QoS(rclcpp::KeepLast(1)).transient_local()));
 
-        sub_map_1_ = create_subscription<OccupancyGrid>(
-            "/robot_1/map",
-            rclcpp::QoS(rclcpp::KeepLast(1)).transient_local(),
-            [this](OccupancyGrid::SharedPtr msg) {
-                std::lock_guard<std::mutex> lk(maps_mutex_);
-                maps_["robot_1"] = std::move(msg);
-            });
-
-        sub_map_2_ = create_subscription<OccupancyGrid>(
-            "/robot_2/map",
-            rclcpp::QoS(rclcpp::KeepLast(1)).transient_local(),
-            [this](OccupancyGrid::SharedPtr msg) {
-                std::lock_guard<std::mutex> lk(maps_mutex_);
-                maps_["robot_2"] = std::move(msg);
-            });
+            map_subs_.push_back(create_subscription<OccupancyGrid>(
+                "/" + name + "/map",
+                rclcpp::QoS(rclcpp::KeepLast(1)).transient_local(),
+                [this, name](OccupancyGrid::SharedPtr msg) {
+                    std::lock_guard<std::mutex> lk(maps_mutex_);
+                    maps_[name] = std::move(msg);
+                }));
+        }
 
         schedule_next_cycle(0.5);  // 起動直後は最初のマップ到着を少し待つ
 
-        RCLCPP_INFO(get_logger(), "ICP Map Matching Node started");
+        RCLCPP_INFO(get_logger(), "ICP Map Matching Node started (%zu robots, reference=%s)",
+            robot_names_.size(), robot_names_.front().c_str());
     }
 
 private:
     struct Pose2D { float x, y, yaw; };
+
+    // init_x/init_y/init_yaw を robot_names と同じ長さに揃えて読む。
+    // 長さが足りない分は 0.0 で埋める(設定漏れでクラッシュさせないため)。
+    std::vector<Pose2D> load_init_poses(size_t n) {
+        auto ix = get_parameter("init_x").as_double_array();
+        auto iy = get_parameter("init_y").as_double_array();
+        auto iw = get_parameter("init_yaw").as_double_array();
+        if (ix.size() != n || iy.size() != n || iw.size() != n) {
+            RCLCPP_WARN(get_logger(),
+                "init_x/init_y/init_yaw length (%zu/%zu/%zu) != robot_names length (%zu); "
+                "missing entries default to 0.0",
+                ix.size(), iy.size(), iw.size(), n);
+        }
+        std::vector<Pose2D> poses(n, Pose2D{0.0f, 0.0f, 0.0f});
+        for (size_t i = 0; i < n; ++i) {
+            poses[i] = Pose2D{
+                i < ix.size() ? (float)ix[i] : 0.0f,
+                i < iy.size() ? (float)iy[i] : 0.0f,
+                i < iw.size() ? (float)iw[i] : 0.0f};
+        }
+        return poses;
+    }
 
     // 処理後に経過時間を見て次回待機時間を決める one-shot タイマー。
     // 固定周期の wall timer だと処理が周期を超えた際に呼び出しが
@@ -270,53 +301,42 @@ private:
         return result;
     }
 
-    // 両マップを世界座標でマージして /map をパブリッシュ
-    // map1 を基準、map2 に ICP 補正変換 (R_icp, t_icp) を適用
+    // N台分のマップを世界座標でマージして /map をパブリッシュ。
+    // maps[0](基準ロボット)は常に補正なし、maps[1..]はそれぞれの
+    // (R_icp[k], t_icp[k]) で初期配置からの補正を適用する。
     void merge_and_publish(
-        const OccupancyGrid::SharedPtr& map1,
-        const OccupancyGrid::SharedPtr& map2,
-        const Pose2D& init1, const Pose2D& init2,
-        const Eigen::Matrix2f& R_icp, const Eigen::Vector2f& t_icp)
+        const std::vector<OccupancyGrid::SharedPtr>& maps,
+        const std::vector<Pose2D>& inits,
+        const std::vector<Eigen::Matrix2f>& R_icp,
+        const std::vector<Eigen::Vector2f>& t_icp)
     {
-        const float res = map1->info.resolution;
-        const float c1 = std::cos(init1.yaw), s1 = std::sin(init1.yaw);
-        const float c2 = std::cos(init2.yaw), s2 = std::sin(init2.yaw);
+        const size_t n = maps.size();
+        const float res = maps[0]->info.resolution;
 
-        // ローカルmap座標 → 世界座標 (map1: 補正なし)
-        auto to_world1 = [&](float lx, float ly) -> std::pair<float,float> {
-            return {c1*lx - s1*ly + init1.x,
-                    s1*lx + c1*ly + init1.y};
-        };
-
-        // ローカルmap座標 → 初期世界座標 → ICP補正後世界座標 (map2)
-        auto to_world2 = [&](float lx, float ly) -> std::pair<float,float> {
-            float wx = c2*lx - s2*ly + init2.x;
-            float wy = s2*lx + c2*ly + init2.y;
-            Eigen::Vector2f p = R_icp * Eigen::Vector2f(wx, wy) + t_icp;
+        // ローカルmap座標 → 初期世界座標 → ICP補正後世界座標 (ロボットk)
+        auto to_world = [&](size_t k, float lx, float ly) -> std::pair<float,float> {
+            const float c = std::cos(inits[k].yaw), s = std::sin(inits[k].yaw);
+            float wx = c*lx - s*ly + inits[k].x;
+            float wy = s*lx + c*ly + inits[k].y;
+            Eigen::Vector2f p = R_icp[k] * Eigen::Vector2f(wx, wy) + t_icp[k];
             return {p(0), p(1)};
         };
 
-        // 両マップ4隅の世界座標バウンディングボックス
-        const float ox1 = map1->info.origin.position.x;
-        const float oy1 = map1->info.origin.position.y;
-        const float w1  = map1->info.width  * res;
-        const float h1  = map1->info.height * res;
-        const float ox2 = map2->info.origin.position.x;
-        const float oy2 = map2->info.origin.position.y;
-        const float w2  = map2->info.width  * res;
-        const float h2  = map2->info.height * res;
-
-        const std::vector<std::pair<float,float>> corners = {
-            to_world1(ox1,    oy1   ), to_world1(ox1+w1, oy1   ),
-            to_world1(ox1,    oy1+h1), to_world1(ox1+w1, oy1+h1),
-            to_world2(ox2,    oy2   ), to_world2(ox2+w2, oy2   ),
-            to_world2(ox2,    oy2+h2), to_world2(ox2+w2, oy2+h2),
-        };
-
+        // 全ロボット・全マップ4隅の世界座標バウンディングボックス
         float min_x = 1e9f, min_y = 1e9f, max_x = -1e9f, max_y = -1e9f;
-        for (const auto& c : corners) {
-            min_x = std::min(min_x, c.first);  max_x = std::max(max_x, c.first);
-            min_y = std::min(min_y, c.second); max_y = std::max(max_y, c.second);
+        for (size_t k = 0; k < n; ++k) {
+            const float ox = maps[k]->info.origin.position.x;
+            const float oy = maps[k]->info.origin.position.y;
+            const float w  = maps[k]->info.width  * maps[k]->info.resolution;
+            const float h  = maps[k]->info.height * maps[k]->info.resolution;
+            const std::pair<float,float> corners[4] = {
+                to_world(k, ox,   oy  ), to_world(k, ox+w, oy  ),
+                to_world(k, ox,   oy+h), to_world(k, ox+w, oy+h),
+            };
+            for (const auto& c : corners) {
+                min_x = std::min(min_x, c.first);  max_x = std::max(max_x, c.first);
+                min_y = std::min(min_y, c.second); max_y = std::max(max_y, c.second);
+            }
         }
 
         const float margin  = res * 2.0f;
@@ -338,10 +358,7 @@ private:
 
         // ソースマップのピクセルを世界座標変換してマージグリッドへ書き込む
         // 占有(100) > 空き(0) > 未知(-1) の優先度でマージ
-        auto write_map = [&](
-            const OccupancyGrid::SharedPtr& map,
-            std::function<std::pair<float,float>(float,float)> tfm)
-        {
+        auto write_map = [&](const OccupancyGrid::SharedPtr& map, size_t k) {
             const int   mW   = (int)map->info.width;
             const int   mH   = (int)map->info.height;
             const float mres = map->info.resolution;
@@ -355,7 +372,7 @@ private:
 
                     float lx = mox_ + col * mres;
                     float ly = moy_ + row * mres;
-                    auto [wx, wy] = tfm(lx, ly);
+                    auto [wx, wy] = to_world(k, lx, ly);
 
                     const int mx = (int)std::round((wx - mox) / res);
                     const int my = (int)std::round((wy - moy) / res);
@@ -368,123 +385,127 @@ private:
             }
         };
 
-        write_map(map1, [&](float lx, float ly){ return to_world1(lx, ly); });
-        write_map(map2, [&](float lx, float ly){ return to_world2(lx, ly); });
+        for (size_t k = 0; k < n; ++k) write_map(maps[k], k);
 
         map_pub_->publish(merged);
         RCLCPP_INFO(get_logger(),
-            "Published merged /map: %dx%d cells, origin=(%.2f, %.2f)",
-            merged_W, merged_H, mox, moy);
+            "Published merged /map: %dx%d cells, origin=(%.2f, %.2f), robots=%zu",
+            merged_W, merged_H, mox, moy, n);
     }
 
     void icp_matching() {
-        OccupancyGrid::SharedPtr map1, map2;
+        const size_t n = robot_names_.size();
+        std::vector<OccupancyGrid::SharedPtr> maps(n);
         {
             std::lock_guard<std::mutex> lk(maps_mutex_);
-            if (maps_.count("robot_1") == 0 || maps_.count("robot_2") == 0) {
-                RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
-                    "Waiting for both maps...");
-                return;
+            for (size_t i = 0; i < n; ++i) {
+                auto it = maps_.find(robot_names_[i]);
+                if (it == maps_.end()) {
+                    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                        "Waiting for map from %s...", robot_names_[i].c_str());
+                    return;
+                }
+                maps[i] = it->second;
             }
-            map1 = maps_["robot_1"];
-            map2 = maps_["robot_2"];
         }
 
-        const Pose2D init1{
-            (float)get_parameter("robot_1_init_x").as_double(),
-            (float)get_parameter("robot_1_init_y").as_double(),
-            (float)get_parameter("robot_1_init_yaw").as_double()};
-        const Pose2D init2{
-            (float)get_parameter("robot_2_init_x").as_double(),
-            (float)get_parameter("robot_2_init_y").as_double(),
-            (float)get_parameter("robot_2_init_yaw").as_double()};
         const int   max_iter       = (int)get_parameter("max_icp_iterations").as_int();
         const float conv_thresh    = (float)get_parameter("icp_convergence_threshold").as_double();
         const float max_corr_dist  = (float)get_parameter("max_correspondence_distance").as_double();
         const float overlap_margin = (float)get_parameter("overlap_filter_margin").as_double();
+        const int   merge_factor   = (int)get_parameter("map_downsample_factor").as_int();
 
         // 特徴点抽出は元解像度マップで実施（ダウンサンプルなし）→ 高精度 Canny エッジ。
         // 点数制御はボクセルグリッドフィルタが担うため、マップ縮小は不要。
-        Eigen::MatrixXf pts1 = extract_world_points(map1, init1);
-        Eigen::MatrixXf pts2 = extract_world_points(map2, init2);
-
-        RCLCPP_INFO(get_logger(),
-            "World-frame feature points (voxel-filtered): robot_1=%ld, robot_2=%ld",
-            pts1.rows(), pts2.rows());
-
+        std::vector<Eigen::MatrixXf> pts(n);
         const auto feature_stamp = now();
-        pub_features_1_->publish(to_point_cloud2(pts1, feature_stamp));
-        pub_features_2_->publish(to_point_cloud2(pts2, feature_stamp));
+        for (size_t i = 0; i < n; ++i) {
+            pts[i] = extract_world_points(maps[i], init_poses_[i]);
+            feature_pubs_[i]->publish(to_point_cloud2(pts[i], feature_stamp));
+        }
+        RCLCPP_INFO(get_logger(), "World-frame feature points (voxel-filtered): %s=%ld (reference)",
+            robot_names_[0].c_str(), pts[0].rows());
 
         // マージ用ダウンサンプル済みマップ (フォールバック含む全 merge_and_publish で共用)
-        const int merge_factor = (int)get_parameter("map_downsample_factor").as_int();
-        const auto map1_ds = downsample(map1, merge_factor);
-        const auto map2_ds = downsample(map2, merge_factor);
+        std::vector<OccupancyGrid::SharedPtr> maps_ds(n);
+        for (size_t i = 0; i < n; ++i) maps_ds[i] = downsample(maps[i], merge_factor);
 
-        if (pts1.rows() < 10 || pts2.rows() < 10) {
-            RCLCPP_WARN(get_logger(), "Insufficient features — merging with initial poses only");
-            merge_and_publish(map1_ds, map2_ds, init1, init2,
-                              Eigen::Matrix2f::Identity(),
-                              Eigen::Vector2f::Zero());
+        // robot_names_[0] が基準。R_icp[0]/t_icp[0] は常に恒等変換(ハブ自身は補正しない)。
+        std::vector<Eigen::Matrix2f> Rs(n, Eigen::Matrix2f::Identity());
+        std::vector<Eigen::Vector2f> ts(n, Eigen::Vector2f::Zero());
+
+        if (pts[0].rows() < 10) {
+            RCLCPP_WARN(get_logger(),
+                "Reference robot %s has too few features (%ld) — merging with initial poses only",
+                robot_names_[0].c_str(), pts[0].rows());
+            merge_and_publish(maps_ds, init_poses_, Rs, ts);
             return;
         }
 
-        // 重複領域のみに絞り込む:
-        //   pts2 のうち pts1 のバウンディングボックス内にある点
-        //   pts1 のうち pts2 のバウンディングボックス内にある点
-        Eigen::MatrixXf pts2_overlap = filter_to_bbox(pts2, pts1, overlap_margin);
-        Eigen::MatrixXf pts1_overlap = filter_to_bbox(pts1, pts2, overlap_margin);
+        // 基準(robot_names_[0])以外を、それぞれ独立に基準へ ICP 位置合わせする
+        // (ロボット同士ではなく毎回同じ基準に合わせるので、チェーン方式のような
+        // 誤差の積み重ねが起きない)。
+        for (size_t k = 1; k < n; ++k) {
+            if (pts[k].rows() < 10) {
+                RCLCPP_WARN(get_logger(),
+                    "%s has too few features (%ld) — using initial pose only",
+                    robot_names_[k].c_str(), pts[k].rows());
+                continue;  // Rs[k]/ts[k] は恒等変換のまま
+            }
 
-        RCLCPP_INFO(get_logger(),
-            "Overlap region: robot_1=%ld, robot_2=%ld pts",
-            pts1_overlap.rows(), pts2_overlap.rows());
+            // 重複領域のみに絞り込む: 基準とこのロボットの特徴点の双方の
+            // バウンディングボックス内にある点だけを使う。
+            Eigen::MatrixXf pts_k_overlap   = filter_to_bbox(pts[k],    pts[0], overlap_margin);
+            Eigen::MatrixXf pts_ref_overlap = filter_to_bbox(pts[0], pts[k],    overlap_margin);
 
-        if (pts1_overlap.rows() < 10 || pts2_overlap.rows() < 10) {
-            RCLCPP_WARN(get_logger(),
-                "Maps do not overlap sufficiently — merging with initial poses only");
-            merge_and_publish(map1_ds, map2_ds, init1, init2,
-                              Eigen::Matrix2f::Identity(),
-                              Eigen::Vector2f::Zero());
-            return;
-        }
+            RCLCPP_INFO(get_logger(), "Overlap region: %s(ref)=%ld, %s=%ld pts",
+                robot_names_[0].c_str(), pts_ref_overlap.rows(),
+                robot_names_[k].c_str(), pts_k_overlap.rows());
 
-        // ICP: pts2_overlap(robot_2) を pts1_overlap(robot_1) に位置合わせ
-        // max_correspondence_distance で遠すぎる対応を除外
-        icp::ICP icp_algo(max_iter, conv_thresh, max_corr_dist);
-        icp::ICPResult result = icp_algo.align(pts2_overlap, pts1_overlap);
+            if (pts_ref_overlap.rows() < 10 || pts_k_overlap.rows() < 10) {
+                RCLCPP_WARN(get_logger(),
+                    "%s does not overlap the reference map sufficiently — using initial pose only",
+                    robot_names_[k].c_str());
+                continue;
+            }
 
-        const float angle_deg =
-            std::atan2(result.R(1,0), result.R(0,0)) * 180.0f / M_PI;
+            // ICP: pts_k_overlap を pts_ref_overlap に位置合わせ
+            icp::ICP icp_algo(max_iter, conv_thresh, max_corr_dist);
+            icp::ICPResult result = icp_algo.align(pts_k_overlap, pts_ref_overlap);
 
-        RCLCPP_INFO(get_logger(),
-            "ICP: iter=%d, error=%.4f m, valid_corr=%d, dx=%.4f m, dy=%.4f m, rot=%.2f deg",
-            result.iterations, result.final_error, result.valid_correspondences,
-            result.t(0), result.t(1), angle_deg);
+            const float angle_deg =
+                std::atan2(result.R(1,0), result.R(0,0)) * 180.0f / M_PI;
+            RCLCPP_INFO(get_logger(),
+                "ICP %s->%s: iter=%d, error=%.4f m, valid_corr=%d, dx=%.4f m, dy=%.4f m, rot=%.2f deg",
+                robot_names_[k].c_str(), robot_names_[0].c_str(),
+                result.iterations, result.final_error, result.valid_correspondences,
+                result.t(0), result.t(1), angle_deg);
 
-        // ICP の信頼性チェック: 誤差が大きいか対応が少ない場合は初期位置のみで統合
-        if (result.final_error > 0.5f || result.valid_correspondences < 10) {
-            RCLCPP_WARN(get_logger(),
-                "ICP result unreliable (error=%.4f m, valid=%d) — merging with initial poses only",
-                result.final_error, result.valid_correspondences);
-            merge_and_publish(map1_ds, map2_ds, init1, init2,
-                              Eigen::Matrix2f::Identity(),
-                              Eigen::Vector2f::Zero());
-            return;
+            if (result.final_error > 0.5f || result.valid_correspondences < 10) {
+                RCLCPP_WARN(get_logger(),
+                    "ICP result unreliable for %s (error=%.4f m, valid=%d) — using initial pose only",
+                    robot_names_[k].c_str(), result.final_error, result.valid_correspondences);
+                continue;
+            }
+
+            Rs[k] = result.R;
+            ts[k] = result.t;
         }
 
         // マージ書き込みループは H*W に比例するためダウンサンプル済みマップを使用。
         // 特徴点抽出は元解像度で行ったため ICP 精度には影響しない。
-        merge_and_publish(map1_ds, map2_ds, init1, init2, result.R, result.t);
+        merge_and_publish(maps_ds, init_poses_, Rs, ts);
     }
 
-    rclcpp::Publisher<OccupancyGrid>::SharedPtr     map_pub_;
-    rclcpp::Publisher<PointCloud2>::SharedPtr       pub_features_1_;
-    rclcpp::Publisher<PointCloud2>::SharedPtr       pub_features_2_;
-    rclcpp::Subscription<OccupancyGrid>::SharedPtr  sub_map_1_;
-    rclcpp::Subscription<OccupancyGrid>::SharedPtr  sub_map_2_;
-    rclcpp::TimerBase::SharedPtr                    timer_;
-    std::map<std::string, OccupancyGrid::SharedPtr> maps_;
-    std::mutex                                      maps_mutex_;
+    std::vector<std::string> robot_names_;
+    std::vector<Pose2D>      init_poses_;
+
+    rclcpp::Publisher<OccupancyGrid>::SharedPtr                  map_pub_;
+    std::vector<rclcpp::Publisher<PointCloud2>::SharedPtr>       feature_pubs_;
+    std::vector<rclcpp::Subscription<OccupancyGrid>::SharedPtr>  map_subs_;
+    rclcpp::TimerBase::SharedPtr                                 timer_;
+    std::map<std::string, OccupancyGrid::SharedPtr>              maps_;
+    std::mutex                                                   maps_mutex_;
 };
 
 int main(int argc, char* argv[]) {

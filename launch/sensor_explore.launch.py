@@ -3,14 +3,20 @@
 Sensor Explore Launch File (C++ Version)
 ========================================
 Launches sensor-based exploration nodes with anti-oscillation
-escape behavior for multiple robots.
+escape behavior for an arbitrary (num_robots) number of robots.
 """
 
 from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+from multi_explore_mapping.nav2_launch_common import robot_names
 
-def generate_launch_description():
+
+def launch_setup(context, *args, **kwargs):
+    num_robots = int(LaunchConfiguration('num_robots').perform(context))
+
     common_params = {
         'use_sim_time':          True,
         # 基本動作
@@ -35,59 +41,22 @@ def generate_launch_description():
 
     scan_remap = [('scan', 'scan_filtered')]
 
+    return [
+        Node(
+            package='multi_explore_mapping',
+            executable='sensor_explore_node',
+            name='sensor_explore',
+            namespace=robot,
+            parameters=[common_params],
+            remappings=scan_remap,
+            output='screen',
+        )
+        for robot in robot_names(num_robots)
+    ]
+
+
+def generate_launch_description():
     return LaunchDescription([
-        Node(
-            package='multi_explore_mapping',
-            executable='sensor_explore_node',
-            name='sensor_explore',
-            namespace='robot_1',
-            parameters=[common_params],
-            remappings=scan_remap,
-            output='screen',
-        ),
-        Node(
-            package='multi_explore_mapping',
-            executable='sensor_explore_node',
-            name='sensor_explore',
-            namespace='robot_2',
-            parameters=[common_params],
-            remappings=scan_remap,
-            output='screen',
-        ),
-        Node(
-            package='multi_explore_mapping',
-            executable='sensor_explore_node',
-            name='sensor_explore',
-            namespace='robot_3',
-            parameters=[common_params],
-            remappings=scan_remap,
-            output='screen',
-        ),
-        Node(
-            package='multi_explore_mapping',
-            executable='sensor_explore_node',
-            name='sensor_explore',
-            namespace='robot_4',
-            parameters=[common_params],
-            remappings=scan_remap,
-            output='screen',
-        ),
-        Node(
-            package='multi_explore_mapping',
-            executable='sensor_explore_node',
-            name='sensor_explore',
-            namespace='robot_5',
-            parameters=[common_params],
-            remappings=scan_remap,
-            output='screen',
-        ),
-        Node(
-            package='multi_explore_mapping',
-            executable='sensor_explore_node',
-            name='sensor_explore',
-            namespace='robot_6',
-            parameters=[common_params],
-            remappings=scan_remap,
-            output='screen',
-        ),
+        DeclareLaunchArgument('num_robots', default_value='2', description='起動するロボット台数'),
+        OpaqueFunction(function=launch_setup),
     ])
