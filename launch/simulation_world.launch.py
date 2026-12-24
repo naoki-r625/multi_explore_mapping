@@ -139,6 +139,7 @@ def launch_setup(context, *args, **kwargs):
     pkg_my_mapping = get_package_share_directory('multi_explore_mapping')
 
     world_type = LaunchConfiguration('world_type').perform(context)
+    use_gui = LaunchConfiguration('gui').perform(context).lower() in ('1', 'true', 'yes')
     num_robots = int(LaunchConfiguration('num_robots').perform(context))
     robot_model = LaunchConfiguration('robot_model').perform(context)
 
@@ -363,7 +364,7 @@ def launch_setup(context, *args, **kwargs):
     return [
         *logs,
         gzserver,
-        gzclient,
+        *([gzclient] if use_gui else []),
         *static_tf_nodes,   # static_tf を先に起動
         *robot_timers,
     ]
@@ -396,6 +397,11 @@ def generate_launch_description():
             'num_robots',
             default_value='2',
             description='スポーンするロボット台数'
+        ),
+        DeclareLaunchArgument(
+            'gui',
+            default_value='true',
+            description='Gazebo の GUI (gzclient) を起動する。false でサーバのみ (CPU 負荷軽減)'
         ),
         DeclareLaunchArgument(
             'robot_model',

@@ -3,19 +3,20 @@ from launch.actions import DeclareLaunchArgument, OpaqueFunction, TimerAction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-from multi_explore_mapping.nav2_launch_common import robot_names, default_robot_poses
+from multi_explore_mapping.nav2_launch_common import robot_names
 
 
 def launch_setup(context, *args, **kwargs):
     num_robots = int(LaunchConfiguration('num_robots').perform(context))
 
     names = robot_names(num_robots)
-    # simulation_world.launch.py と同じスポーン位置生成ロジックを使う。
-    # ICPの初期位置はこのスポーン座標と一致させる必要がある。
-    poses = default_robot_poses(num_robots)
-    init_x   = [p[0] for p in poses]
-    init_y   = [p[1] for p in poses]
-    init_yaw = [p[2] for p in poses]
+    # 初期位置は全ロボット 0。Gazebo の diff_drive は odometry_source の既定が world で、
+    # 各ロボットの odom (= SLAM 開始時の robot_i/map) はスポーン位置ではなく Gazebo の
+    # 世界原点に一致する。simulation_world.launch.py の TF map -> robot_i/map も恒等変換
+    # なので、ここにスポーン座標を入れると地図だけがその分ずれる。
+    init_x   = [0.0] * num_robots
+    init_y   = [0.0] * num_robots
+    init_yaw = [0.0] * num_robots
 
     icp_matching_node = Node(
         package='multi_explore_mapping',

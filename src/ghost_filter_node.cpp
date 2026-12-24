@@ -1,5 +1,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/laser_scan.hpp>
+#include <tf2/LinearMath/Transform.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <tf2_ros/buffer.h>
 #include <tf2_ros/transform_listener.h>
 
@@ -41,6 +43,35 @@ private:
     rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr sub_;
     rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr    pub_;
 
+    // 相手ロボットの位置を scan_frame で返す。
+    //
+    // 起動直後は map->odom (SLAM が最初のスキャンを処理してから配信) がまだなく、通常の
+    // TF 検索は失敗する。ここで素通しすると、静止している相手ロボットが SLAM の最初の
+    // 地図に壁として焼き付き、/map 上で相手の出発地点が障害物になって経路計画が失敗する。
+    // SLAM 開始時の map->odom は恒等変換なので、その間だけ odom を map とみなして求める。
+    // (全員の TF が揃うまでスキャンを捨てる方式は、SLAM が最初のスキャンを待って TF を
+    //  出さないため互いに待ち合ってデッドロックする。)
+    tf2::Vector3 lookup_peer(const std::string& scan_frame, const std::string& peer_ns)
+    {
+        const std::string peer_frame = peer_ns + "/base_footprint";
+        if (tf_buffer_.canTransform(scan_frame, peer_frame, tf2::TimePointZero))
+            return lookup(scan_frame, peer_frame).getOrigin();
+
+        const std::string self_ns = scan_frame.substr(0, scan_frame.find('/'));
+        const tf2::Transform self_scan =
+            lookup("map", self_ns + "/map") * lookup(self_ns + "/odom", scan_frame);
+        const tf2::Transform peer_base =
+            lookup("map", peer_ns + "/map") * lookup(peer_ns + "/odom", peer_frame);
+        return (self_scan.inverse() * peer_base).getOrigin();
+    }
+
+    tf2::Transform lookup(const std::string& target, const std::string& source)
+    {
+        tf2::Transform t;
+        tf2::fromMsg(tf_buffer_.lookupTransform(target, source, tf2::TimePointZero).transform, t);
+        return t;
+    }
+
     void filter(const sensor_msgs::msg::LaserScan::SharedPtr msg)
     {
         auto out = *msg;
@@ -69,13 +100,9 @@ private:
         for (const auto& peer_ns : peer_namespaces_) {
             const std::string peer_frame = peer_ns + "/base_footprint";
             try {
-                auto tf = tf_buffer_.lookupTransform(
-                    scan_frame, peer_frame,
-                    tf2::TimePointZero,
-                    tf2::durationFromSec(0.05));
-
-                const double ox = tf.transform.translation.x;
-                const double oy = tf.transform.translation.y;
+                const auto peer = lookup_peer(scan_frame, peer_ns);
+                const double ox = peer.x();
+                const double oy = peer.y();
 
                 for (size_t i = 0; i < out.ranges.size(); ++i) {
                     const float r = out.ranges[i];

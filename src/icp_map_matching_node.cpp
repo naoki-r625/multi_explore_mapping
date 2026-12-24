@@ -35,6 +35,15 @@ public:
         declare_parameter("icp_convergence_threshold",    0.05);
         declare_parameter("max_correspondence_distance",  0.5);   // メートル
         declare_parameter("overlap_filter_margin",        2.0);   // メートル
+        // 補正による点の移動量の上限 [m]。超えた ICP 結果は棄却して初期位置のまま使う。
+        // 廊下のような地形では ICP が壁沿いに滑り、対応点の誤差が小さいまま大きくずれる。
+        // TF (map -> <robot>/map) は固定の恒等変換で ICP 補正は反映されないため、
+        // 大きな補正は「地図の壁」と「ロボットの位置」のずれになり経路計画が失敗する。
+        declare_parameter("max_icp_correction",           0.2);
+        // /map の周囲に付ける未知領域の余白 [m]。センサーベース探査の目標は LiDAR の
+        // 最大距離(3.5m) + gap_target_push(0.5m) 先まで置かれ、まだ地図にない場所を指す。
+        // 余白が小さいと目標が大域コストマップの範囲外になり、Nav2 の経路計画が必ず失敗する。
+        declare_parameter("map_margin_m",                 4.0);
         declare_parameter("max_feature_points",           1500);
         // 特徴点を空間均一化するボクセルグリッドのセルサイズ [m]。
         // ランダム削減の代わりに使い、壁密集部への偏りを防ぐ。
@@ -147,7 +156,8 @@ private:
             const int64_t ix = static_cast<int64_t>(std::floor(p.x() / cell_size));
             const int64_t iy = static_cast<int64_t>(std::floor(p.y() / cell_size));
             const int64_t key = (ix + OFFSET) * STRIDE + (iy + OFFSET);
-            auto& [acc, cnt] = cells[key];
+            // cells[key] だと Eigen::Vector2f が未初期化のまま加算され NaN/ゴミ値になる
+            auto& [acc, cnt] = cells.try_emplace(key, Eigen::Vector2f::Zero(), 0).first->second;
             acc += p;
             ++cnt;
         }
@@ -339,7 +349,8 @@ private:
             }
         }
 
-        const float margin  = res * 2.0f;
+        const float margin  = std::max(
+            res * 2.0f, (float)get_parameter("map_margin_m").as_double());
         const float mox     = min_x - margin;
         const float moy     = min_y - margin;
         const int   merged_W = (int)std::ceil((max_x - min_x + 2.0f*margin) / res) + 1;
@@ -413,6 +424,7 @@ private:
         const float conv_thresh    = (float)get_parameter("icp_convergence_threshold").as_double();
         const float max_corr_dist  = (float)get_parameter("max_correspondence_distance").as_double();
         const float overlap_margin = (float)get_parameter("overlap_filter_margin").as_double();
+        const float max_correction = (float)get_parameter("max_icp_correction").as_double();
         const int   merge_factor   = (int)get_parameter("map_downsample_factor").as_int();
 
         // 特徴点抽出は元解像度マップで実施（ダウンサンプルなし）→ 高精度 Canny エッジ。
@@ -485,6 +497,17 @@ private:
                 RCLCPP_WARN(get_logger(),
                     "ICP result unreliable for %s (error=%.4f m, valid=%d) — using initial pose only",
                     robot_names_[k].c_str(), result.final_error, result.valid_correspondences);
+                continue;
+            }
+
+            // 対応点の誤差では壁沿いの滑りを検出できないので、補正による移動量で判定する。
+            const Eigen::MatrixXf moved =
+                (pts[k] * result.R.transpose()).rowwise() + result.t.transpose();
+            const float max_shift = (moved - pts[k]).rowwise().norm().maxCoeff();
+            if (max_shift > max_correction) {
+                RCLCPP_WARN(get_logger(),
+                    "ICP correction too large for %s (max shift=%.3f m > %.3f m) — using initial pose only",
+                    robot_names_[k].c_str(), max_shift, max_correction);
                 continue;
             }
 

@@ -33,10 +33,10 @@ TF_REMAP = [('tf', '/tf'), ('tf_static', '/tf_static')]
 _PRESET_POSES = [
     (1.0, 0.0, 0.0),
     (0.0, 0.0, 0.0),
-    (2.0, 0.0, 0.0),
+    (0.0, 1.0, 0.0),
     (-2.0, 0.0, 0.0),
-    (2.0, 2.0, 0.0),
-    (2.0, -2.0, 0.0),
+    (0.0, -2.0, 0.0),
+    (-2.0, -2.0, 0.0),
 ]
 
 
@@ -96,7 +96,13 @@ def write_robot_overrides_yaml(robot_name: str, map_mode: str = 'merged') -> str
       'own'           -> 自分のロボット個別SLAM地図 /<robot_name>/map を使う
     """
     map_topic = '/map' if map_mode != 'own' else f'/{robot_name}/map'
+    scan_topic = f'/{robot_name}/scan'
 
+    # obstacle_layer.scan.topic は相対名("scan")のままだと Costmap2DROS 自身の
+    # 内部名前空間("<robot>/local_costmap"等)を基準に解決されてしまい、
+    # 実際にスキャンが配信されている "/<robot>/scan" には届かない
+    # (旧 nav2_robotN_params.yaml でも絶対パスで書かれていた箇所)。
+    # そのためここでロボットごとに絶対トピック名で明示的に上書きする。
     content = f"""\
 /**:
   ros__parameters:
@@ -105,6 +111,12 @@ def write_robot_overrides_yaml(robot_name: str, map_mode: str = 'merged') -> str
 {robot_name}/local_costmap/local_costmap:
   ros__parameters:
     global_frame: "{robot_name}/odom"
+    rolling_window: true
+    width: 3
+    height: 3
+    obstacle_layer:
+      scan:
+        topic: "{scan_topic}"
 
 {robot_name}/behavior_server:
   ros__parameters:
@@ -117,6 +129,9 @@ def write_robot_overrides_yaml(robot_name: str, map_mode: str = 'merged') -> str
       plugin: "nav2_costmap_2d::StaticLayer"
       map_subscribe_transient_local: True
       map_topic: "{map_topic}"
+    obstacle_layer:
+      scan:
+        topic: "{scan_topic}"
 """
     tmp = tempfile.NamedTemporaryFile(
         mode='w', suffix=f'_{robot_name}_nav2_overrides.yaml', delete=False)
@@ -188,8 +203,8 @@ def make_nav2_nodes(robot_name: str, shared_params_file: str, map_mode: str = 'm
                     'planner_server',
                     'bt_navigator',
                     'behavior_server',
-                    'global_costmap/global_costmap',
-                    'local_costmap/local_costmap',
+                    # costmap は controller_server / planner_server が内部で起動するので
+                    # ここに書かない(書くと二重に遷移させて bringup が中断される)。
                 ],
             }],
         ),

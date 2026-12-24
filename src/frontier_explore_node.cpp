@@ -182,6 +182,11 @@ private:
     // 到達失敗したフロンティアのブラックリスト
     std::vector<std::pair<double,double>> blacklist_;
 
+    // 到達済みの目標。LiDAR の死角などで到達後も未知のまま残るフロンティアを、
+    // その場で「到達 → 再選択」し続けないよう、次のブラックリストクリアまで除外する。
+    static constexpr double kReachedRadius = 0.3;  // [m]
+    std::vector<std::pair<double,double>> reached_goals_;
+
     // 相手ロボットの現在のナビゲーション目標（namespace -> 最新の受信値）。
     // frame_idが空のメッセージを受け取ったキーは即座にeraseされるので、
     // このmapに存在するエントリは「相手が今まさに向かっている場所」を表す。
@@ -387,6 +392,9 @@ private:
         for (const auto &[bx, by] : blacklist_) {
             if (std::hypot(cx - bx, cy - by) < blacklist_radius_) return true;
         }
+        for (const auto &[gx, gy] : reached_goals_) {
+            if (std::hypot(cx - gx, cy - gy) < kReachedRadius) return true;
+        }
         return false;
     }
 
@@ -589,6 +597,8 @@ private:
                 switch (res.code) {
                     case rclcpp_action::ResultCode::SUCCEEDED:
                         RCLCPP_INFO(this->get_logger(), "Reached target frontier!");
+                        reached_goals_.emplace_back(current_goal_.pose.position.x,
+                                                    current_goal_.pose.position.y);
                         break;
                     case rclcpp_action::ResultCode::ABORTED:
                         RCLCPP_WARN(this->get_logger(),
@@ -716,6 +726,7 @@ private:
                 RCLCPP_INFO(this->get_logger(), "Clearing blacklist (%zu entries)", blacklist_.size());
                 blacklist_.clear();
             }
+            reached_goals_.clear();
             last_blacklist_clear_ = this->now();
         }
 

@@ -87,8 +87,11 @@
       movement_time_allowance: 10.0
     goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.10
-      yaw_goal_tolerance: 0.10
+      # 下の FollowPath.xy_goal_tolerance と必ず同じ値にする。こちらが小さいと、DWB が
+      # 手前で前進をやめて回転だけになり、到達と判定されず "Failed to make progress" になる。
+      xy_goal_tolerance: 0.25
+      # 探査では到達時の向きは不問 (探査ノードは常に向き 0 の目標を送っている)
+      yaw_goal_tolerance: 6.28
       stateful: True
     FollowPath:
       plugin: "dwb_core::DWBLocalPlanner"
@@ -114,6 +117,7 @@
       linear_granularity: 0.05
       angular_granularity: 0.025
       transform_tolerance: 0.2
+      xy_goal_tolerance: 0.25
       trans_stopped_velocity: 0.25
       short_circuit_trajectory_evaluation: True
       stateful: True
@@ -147,9 +151,9 @@
     # --- local_costmap / global_costmap (共通分。global_frame以外) ---
     # plugins はlocal_costmap向け既定(static_layerなし)。global_costmapだけ
     # static_layerを追加した一覧に、上書きファイル側で差し替える。
-    rolling_window: true
-    width: 3
-    height: 3
+    # rolling_window / width / height はここに書かない: /**: は global_costmap にも
+    # 効くため、大域コストマップまで 3x3m の移動窓になり、遠い目標がすべて
+    # "off the global costmap" になる。local_costmap 専用に上書きファイル側で設定する。
     resolution: 0.05
     robot_radius: 0.22
     track_unknown_space: true
@@ -160,7 +164,11 @@
       observation_sources: scan
       # scan_filtered(ghost_filter_nodeが他ロボット機体周辺のビームをinf化した
       # もの)ではなく生スキャンを使う: DWBの障害物回避や衝突判定で他ロボットの
-      # 機体が見えなくなるのを防ぐため。名前空間で /robot_N/scan に解決される。
+      # 機体が見えなくなるのを防ぐため。
+      # topicはここでは仮値: Costmap2DROS自身の内部名前空間
+      # (<robot>/local_costmap等)を基準に解決されてしまうため相対名では
+      # 実際の/<robot>/scanに届かない。nav2_launch_common.write_robot_overrides_yaml()
+      # が絶対トピック名でロボットごとに上書きする(旧nav2_robotN_params.yamlと同じ作法)。
       scan:
         topic: scan
         max_obstacle_height: 2.0
