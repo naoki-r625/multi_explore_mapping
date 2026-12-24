@@ -89,6 +89,11 @@ public:
         declare_parameter("merged_map_topic", std::string("/map"));
         declare_parameter("explored_obstacle_threshold", 50);
         declare_parameter("progress_timeout",  90.0);
+        // 目標の見切り判定: 直近 stall_timeout_sec の間に stall_min_move_m 以上
+        // 動けていなければ「止まっている(デッドロック/到達不能)」とみなして目標を
+        // 変える。単に移動に時間がかかっているだけ(動き続けている)なら変えない。
+        declare_parameter("stall_timeout_sec", 10.0);
+        declare_parameter("stall_min_move_m",   0.3);
         declare_parameter("blacklist_radius",   1.0);
         declare_parameter("blacklist_clear_sec", 60.0);
         // 目標選択のコストに使う「距離」を、直線距離ではなくNav2の実パス長
@@ -137,6 +142,8 @@ public:
         explored_obstacle_threshold_ =
             static_cast<int8_t>(get_parameter("explored_obstacle_threshold").as_int());
         progress_timeout_   = get_parameter("progress_timeout").as_double();
+        stall_timeout_sec_  = get_parameter("stall_timeout_sec").as_double();
+        stall_min_move_m_   = get_parameter("stall_min_move_m").as_double();
         blacklist_radius_   = get_parameter("blacklist_radius").as_double();
         blacklist_clear_sec_ = get_parameter("blacklist_clear_sec").as_double();
         path_cost_scale_    = get_parameter("path_cost_scale").as_double();
@@ -276,10 +283,14 @@ private:
     static constexpr int kMaxGoalRejects = 3;
 
     double progress_timeout_;
+    double stall_timeout_sec_;
+    double stall_min_move_m_;
     double blacklist_radius_;
     double blacklist_clear_sec_;
 
-    rclcpp::Time last_progress_time_;
+    rclcpp::Time last_progress_time_;   // 現在の目標を送った時刻(総所要時間の上限用)
+    rclcpp::Time last_move_time_;       // 最後に stall_min_move_m 以上動いた時刻
+    double stall_ref_x_ = 0.0, stall_ref_y_ = 0.0;
     rclcpp::Time last_blacklist_clear_;
     geometry_msgs::msg::PoseStamped current_goal_;
     uint64_t current_goal_seq_ = 0;  // cancel後の古いcallbackを無視するためのシーケンス番号
@@ -578,6 +589,19 @@ private:
         };
     }
 
+    // 相手ロボットが今まさに(直近2秒以内に配信した)同じ目標を狙っているか。
+    // 両方が同時に譲って両方とも目標を失わないよう、名前空間が辞書順で後ろの
+    // ロボットだけが譲る。
+    bool yield_to_peer(double gx, double gy) const {
+        const double t_now = now().seconds();
+        for (const auto& [pns, tgt] : peer_targets_) {
+            if (t_now - tgt.t > 2.0) continue;
+            if (std::hypot(gx - tgt.x, gy - tgt.y) >= dup_r_) continue;
+            if (pns < ns_) return true;
+        }
+        return false;
+    }
+
     // ------------------------------------------------------------------
     // Nav2 goal send / cancel (ported from frontier_explore_node.cpp)
 
@@ -657,6 +681,8 @@ private:
         nav_client_->async_send_goal(goal_msg, opts);
         state_ = State::MOVING;
         last_progress_time_ = now();
+        last_move_time_ = now();
+        stall_ref_x_ = pose_.x; stall_ref_y_ = pose_.y;
         target_x_ = x; target_y_ = y; has_target_ = true;
 
         RCLCPP_INFO(get_logger(), "Navigating to frontier (%.2f, %.2f)", x, y);
@@ -710,29 +736,38 @@ private:
         }
         prune_frontiers();
 
-        // 進捗タイムアウト監視
-        if (state_ == State::MOVING) {
-            const double elapsed = (now() - last_progress_time_).seconds();
-            if (elapsed > progress_timeout_) {
-                RCLCPP_WARN(get_logger(), "Progress timeout (%.1fs) -> cancel and replan", elapsed);
-                nav_blacklist_.emplace_back(current_goal_.pose.position.x,
-                                            current_goal_.pose.position.y);
-                cancel_current_goal();
-            }
-        }
-
-        // ─── チャタリング防止: 現在向かっている目標がまだ有効なら維持する ───
+        // ─── 目標の維持/見切り ───
+        // 移動中は、目標が探査済み・自分の軌跡に近い・担当領域の再計算で外れた、
+        // といった理由では目標を変えない(到着前の右往左往の原因だった)。
+        // 変えるのは「ロボットがほとんど動いていない状態が続いた」「総所要時間の
+        // 上限を超えた」「相手ロボットと同じ目標を取り合った」ときだけ。
         if (state_ == State::MOVING) {
             const double gx = current_goal_.pose.position.x;
             const double gy = current_goal_.pose.position.y;
-            const bool still_in_store = std::any_of(frontier_store_.begin(), frontier_store_.end(),
-                [&](const Frontier& f) { return std::hypot(f.x - gx, f.y - gy) < 1.0; });
-            const bool still_valid = still_in_store && !is_visited(gx, gy) &&
-                !is_map_explored(gx, gy) && in_own_territory(gx, gy, use_voronoi_);
-            if (still_valid) return;
-            RCLCPP_INFO(get_logger(),
-                "Current target vanished, claimed, explored, or left own territory. Replanning...");
-            cancel_current_goal();
+            if (std::hypot(pose_.x - stall_ref_x_, pose_.y - stall_ref_y_) > stall_min_move_m_) {
+                stall_ref_x_ = pose_.x; stall_ref_y_ = pose_.y;
+                last_move_time_ = now();
+            }
+            const double stalled = (now() - last_move_time_).seconds();
+            const double elapsed = (now() - last_progress_time_).seconds();
+            if (stalled > stall_timeout_sec_) {
+                RCLCPP_WARN(get_logger(),
+                    "Robot stalled (moved < %.2fm in %.1fs) -> blacklisting (%.2f, %.2f) and replan",
+                    stall_min_move_m_, stalled, gx, gy);
+                nav_blacklist_.emplace_back(gx, gy);
+                cancel_current_goal();
+            } else if (elapsed > progress_timeout_) {
+                RCLCPP_WARN(get_logger(),
+                    "Goal time limit (%.1fs) exceeded -> blacklisting (%.2f, %.2f) and replan",
+                    elapsed, gx, gy);
+                nav_blacklist_.emplace_back(gx, gy);
+                cancel_current_goal();
+            } else if (yield_to_peer(gx, gy)) {
+                RCLCPP_INFO(get_logger(), "Peer claimed the same target -> yielding and replan");
+                cancel_current_goal();
+            } else {
+                return;
+            }
         }
 
         // ベストなフロンティアを選択

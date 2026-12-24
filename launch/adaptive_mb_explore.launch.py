@@ -59,7 +59,13 @@ SENSOR_MB_PARAMS = {
     'filter_explored_frontiers': True,
     'merged_map_topic':    '/map',
     'explored_obstacle_threshold': 50,
-    'progress_timeout':     90.0,
+    'progress_timeout':    300.0,
+    # 目標の見切り: stall_timeout_sec 秒間に stall_min_move_m 以上動けなければ目標を変える。
+    # 動き続けている間は変えない。progress_timeout は総所要時間の安全上限。
+    'stall_timeout_sec':    10.0,
+    'stall_min_move_m':      0.3,
+    # 目標選択の距離の重み(1m ≒ 向きの差1rad)。大きいほど近くの目標を優先する。
+    'path_cost_scale':       1.0,
     'blacklist_radius':      1.0,
     'blacklist_clear_sec':  60.0,
 }
@@ -68,9 +74,11 @@ FRONTIER_PARAMS = {
     'use_sim_time':      True,
     'global_frame':      'map',
     'planner_frequency': 2.0,
-    'progress_timeout':  90.0,
+    'progress_timeout':  300.0,
+    'stall_timeout_sec':  10.0,
+    'stall_min_move_m':    0.3,
     'min_frontier_size': 0.3,
-    'potential_scale':   0.5,
+    'potential_scale':   1.5,   # 距離の重み。大きいほど近くの目標を優先する
     'gain_scale':        3.0,
     'visualize':         True,
     'blacklist_radius':  1.0,
@@ -85,6 +93,12 @@ MONITOR_PARAMS = {
     'min_increase_cells': 1500.0,  # 環境・地図解像度に応じて要調整
     'warmup_sec':         30.0,
     'sustained_checks':    3,
+    # warmup を「自分の地図が最初の状態から 2m^2 増えた時刻」(=実際に探査が動き
+    # 出した時刻)から数える。探査ノードの起動待ちや走り出しのもたつきを除外する。
+    'rise_area_m2':        2.0,
+    # 自分の地図が最初の状態から 50m^2 増えるまでは切り替えない
+    # (センサーベースで基盤を作ってから切り替える)。環境の広さに応じて要調整。
+    'min_gain_area_m2':   50.0,
 }
 
 # voronoi_partition_node: 統合地図上でロボットごとの担当領域(Voronoi)を計算し、

@@ -36,6 +36,11 @@ public:
         this->declare_parameter<std::string>("map_topic", "/map");
         this->declare_parameter<double>("planner_frequency", 1.0);
         this->declare_parameter<double>("progress_timeout", 30.0);
+        // 目標の見切り判定: 直近 stall_timeout_sec の間に stall_min_move_m 以上
+        // 動けていなければ「止まっている(デッドロック/到達不能)」とみなして目標を
+        // 変える。単に移動に時間がかかっているだけ(動き続けている)なら変えない。
+        this->declare_parameter<double>("stall_timeout_sec", 10.0);
+        this->declare_parameter<double>("stall_min_move_m", 0.3);
         this->declare_parameter<double>("min_frontier_size", 0.3);
         this->declare_parameter<double>("potential_scale", 1.0);
         this->declare_parameter<double>("gain_scale", 3.0);
@@ -54,6 +59,8 @@ public:
         global_frame_      = this->get_parameter("global_frame").as_string();
         planner_frequency_ = this->get_parameter("planner_frequency").as_double();
         progress_timeout_  = this->get_parameter("progress_timeout").as_double();
+        stall_timeout_sec_ = this->get_parameter("stall_timeout_sec").as_double();
+        stall_min_move_m_  = this->get_parameter("stall_min_move_m").as_double();
         min_frontier_size_ = this->get_parameter("min_frontier_size").as_double();
         potential_scale_   = this->get_parameter("potential_scale").as_double();
         gain_scale_        = this->get_parameter("gain_scale").as_double();
@@ -155,6 +162,8 @@ private:
     std::string global_frame_;
     double planner_frequency_;
     double progress_timeout_;
+    double stall_timeout_sec_;
+    double stall_min_move_m_;
     double min_frontier_size_;
     double potential_scale_;
     double gain_scale_;
@@ -172,7 +181,10 @@ private:
     bool map_updated_ = false;
     nav_msgs::msg::OccupancyGrid::SharedPtr voronoi_mask_;
 
-    rclcpp::Time last_progress_time_;
+    rclcpp::Time last_progress_time_;   // 現在の目標を送った時刻(総所要時間の上限用)
+    rclcpp::Time last_move_time_;       // 最後に stall_min_move_m 以上動いた時刻
+    double stall_ref_x_ = 0.0, stall_ref_y_ = 0.0;
+    double robot_x_ = 0.0, robot_y_ = 0.0;   // 直近の exploration_loop で得た自己位置
     rclcpp::Time last_blacklist_clear_;
     geometry_msgs::msg::PoseStamped current_goal_;
     std::shared_ptr<GoalHandleNav> current_goal_handle_;
@@ -409,6 +421,21 @@ private:
         return false;
     }
 
+    // 移動中に、相手ロボットが同じ目標を狙っていることが分かった場合に譲るか。
+    // 両方が同時に譲って両方とも目標を失わないよう、名前空間が辞書順で後ろの
+    // ロボットだけが譲る。
+    bool yield_to_peer(double gx, double gy) const {
+        std::string own = this->get_namespace();
+        if (!own.empty() && own.front() == '/') own.erase(0, 1);
+        for (const auto &[peer_ns, pt] : peer_targets_) {
+            std::string pns = peer_ns;
+            if (!pns.empty() && pns.front() == '/') pns.erase(0, 1);
+            if (std::hypot(gx - pt.point.x, gy - pt.point.y) >= peer_claim_radius_) continue;
+            if (pns < own) return true;
+        }
+        return false;
+    }
+
     // respect_territory=true のときは、自分のボロノイセル外
     // （voronoi_mask の値が 50/100 でない候補）を選択肢から除外する。
     // respect_territory=true のとき、クラスタの代表点(重心スナップ点)だけで領域判定
@@ -621,6 +648,8 @@ private:
         nav_client_->async_send_goal(goal_msg, opts);
         state_ = State::MOVING;
         last_progress_time_ = this->now();
+        last_move_time_ = this->now();
+        stall_ref_x_ = robot_x_; stall_ref_y_ = robot_y_;
         publish_target_claim(x, y);
 
         RCLCPP_INFO(this->get_logger(), "Navigating to frontier (%.2f, %.2f)", x, y);
@@ -743,16 +772,39 @@ private:
 
         double robot_x, robot_y, robot_yaw;
         if (!get_robot_pose(robot_x, robot_y, robot_yaw)) return;
+        robot_x_ = robot_x; robot_y_ = robot_y;
 
-        // 進捗タイムアウト監視
+        // ─── 目標の維持/見切り ───
+        // 移動中は、目標のフロンティアが消えた・形が変わって重心がずれた・担当領域の
+        // 再計算で外れた、といった理由では目標を変えない(到着前の右往左往の原因
+        // だった)。変えるのは「ロボットがほとんど動いていない状態が続いた」「総所要
+        // 時間の上限を超えた」「相手ロボットと同じ目標を取り合った」ときだけ。
         if (state_ == State::MOVING) {
-            double elapsed = (this->now() - last_progress_time_).seconds();
-            if (elapsed > progress_timeout_) {
-                RCLCPP_WARN(this->get_logger(), "Progress timeout (%.1fs) → cancel and replan", elapsed);
-                blacklist_.emplace_back(current_goal_.pose.position.x, current_goal_.pose.position.y);
+            const double gx = current_goal_.pose.position.x;
+            const double gy = current_goal_.pose.position.y;
+            if (std::hypot(robot_x - stall_ref_x_, robot_y - stall_ref_y_) > stall_min_move_m_) {
+                stall_ref_x_ = robot_x; stall_ref_y_ = robot_y;
+                last_move_time_ = this->now();
+            }
+            const double stalled = (this->now() - last_move_time_).seconds();
+            const double elapsed = (this->now() - last_progress_time_).seconds();
+            if (stalled > stall_timeout_sec_) {
+                RCLCPP_WARN(this->get_logger(),
+                    "Robot stalled (moved < %.2fm in %.1fs) → blacklisting (%.2f, %.2f) and replan",
+                    stall_min_move_m_, stalled, gx, gy);
+                blacklist_.emplace_back(gx, gy);
+                cancel_current_goal();
+            } else if (elapsed > progress_timeout_) {
+                RCLCPP_WARN(this->get_logger(),
+                    "Goal time limit (%.1fs) exceeded → blacklisting (%.2f, %.2f) and replan",
+                    elapsed, gx, gy);
+                blacklist_.emplace_back(gx, gy);
+                cancel_current_goal();
+            } else if (yield_to_peer(gx, gy)) {
+                RCLCPP_INFO(this->get_logger(), "Peer claimed the same target → yielding and replan");
                 cancel_current_goal();
             }
-            if (!map_updated_) return;
+            if (state_ == State::MOVING && !map_updated_) return;
         }
         map_updated_ = false;
 
@@ -771,41 +823,16 @@ private:
 
         auto frontiers = cluster_frontiers(frontier_cells, *current_map_);
 
-        // ─── 協調・チャタリング防止ロジック ───
+        // 移動中は目標を維持したまま、可視化だけ更新する
         if (state_ == State::MOVING) {
-            double gx = current_goal_.pose.position.x;
-            double gy = current_goal_.pose.position.y;
-
-            // 現在目指しているゴールの近傍にfrontierが残り、かつ最新の
-            // Voronoiマスクでも自分の担当領域なら、現在の走行を続ける。
-            const bool current_goal_in_territory = !use_voronoi_ ||
-                (voronoi_mask_ && voronoi::in_own_territory(
-                    *voronoi_mask_, gx, gy));
-            bool current_frontier_still_exists = false;
-            if (current_goal_in_territory) {
-                for (const auto &f : frontiers) {
-                    if (std::hypot(f.centroid_x - gx, f.centroid_y - gy) < 1.0) {
-                        current_frontier_still_exists = true;
-                        break;
-                    }
-                }
-            }
-
-            // フロンティアが残っているなら、余計な再計画をせずに直進を維持
-            if (current_frontier_still_exists) {
-                Frontier *best = select_frontier_in_territory(
-                    frontiers, robot_x, robot_y, robot_yaw);
-                publish_frontiers(frontiers, best);
-                return;
-            } else {
-                // frontier消滅・障害物化・担当境界の移動のいずれでも、
-                // 現在のゴールが担当外になったらキャンセルして再選択する。
-                RCLCPP_INFO(this->get_logger(),
-                    "Current target vanished or left own territory. Replanning...");
-                cancel_current_goal();
-            }
+            Frontier current;
+            current.centroid_x = current_goal_.pose.position.x;
+            current.centroid_y = current_goal_.pose.position.y;
+            current.size  = 0.0;
+            current.score = 0.0;
+            publish_frontiers(frontiers, &current);
+            return;
         }
-        // ──────────────────────────────────────
 
         // ベストなフロンティアを選択
         Frontier *best = select_frontier_in_territory(

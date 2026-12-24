@@ -247,3 +247,69 @@ def test_matches_legacy_check_cells_mode():
         now += check_period
 
     assert actual_t == expected_t
+
+
+def test_rise_anchors_warmup_to_exploration_start():
+    # 地図が増え始めるまでは判定も履歴への積み込みもせず、warmup は増え始めた
+    # 時刻から数える(探査ノードの起動遅延・走り出しのもたつきを無視する)。
+    p = MonitorParams(window_sec=10.0, check_period_sec=5.0, warmup_sec=10.0,
+                      sustained_checks=1, mode="cells", threshold=1e9,
+                      rise_area_m2=2.0)
+    m = SwitchMonitor(p, start_time=0.0)
+
+    # t=0..50: 面積が初期値(10)から2m^2を超えて増えない -> 何もしない
+    for t in range(0, 55, 5):
+        r = m.step(float(t), known_cells=100, known_area_m2=10.0 + (2.0 if t >= 25 else 0.0))
+        assert r.value is None
+    assert m.explore_start_time is None
+    assert len(m._hist) == 0
+
+    r = m.step(55.0, known_cells=200, known_area_m2=12.5)   # 初めて +2m^2 を超えた
+    assert m.explore_start_time == 55.0
+    assert r.value is None                                  # ここから warmup 開始
+
+    assert m.step(60.0, 200, 13.0).value is None            # warmup 中
+    r = m.step(65.0, 200, 13.0)                             # warmup 明け(dt=0)
+    assert r.value is None
+    assert m.step(75.0, 200, 13.0).value is not None        # 履歴が溜まって判定開始
+
+
+def test_min_gain_blocks_switch_until_enough_area():
+    p = MonitorParams(window_sec=10.0, check_period_sec=5.0, warmup_sec=0.0,
+                      sustained_checks=2, mode="cells", threshold=100.0,
+                      min_gain_area_m2=20.0)
+    m = SwitchMonitor(p, start_time=0.0)
+
+    # 増加量は常に閾値未満だが、既知面積の増加が 20m^2 に届くまでは streak が進まない
+    m.step(0.0, 0, 50.0)
+    r = m.step(10.0, 0, 55.0)
+    assert r.value == 0 and r.streak == 0
+    r = m.step(15.0, 0, 65.0)
+    assert r.streak == 0
+    r = m.step(20.0, 0, 70.0)        # 増加 20m^2 に到達 -> 以降カウント
+    assert r.streak == 1 and not r.switched
+    r = m.step(25.0, 0, 70.0)
+    assert r.switched is True
+
+
+def test_new_params_default_off_keeps_original_behavior():
+    # rise_area_m2 / min_gain_area_m2 の既定値(0)では、面積を渡しても渡さなくても
+    # 従来と同じタイミングで切り替わる。
+    base = dict(window_sec=20.0, check_period_sec=5.0, warmup_sec=10.0,
+                sustained_checks=3, mode="cells", threshold=50.0)
+    rng = random.Random(3)
+    knowns = []
+    k = 0
+    for _ in range(100):
+        k += rng.randint(0, 30)
+        knowns.append(k)
+
+    def run(with_area):
+        m = SwitchMonitor(MonitorParams(**base), start_time=0.0)
+        for i, kk in enumerate(knowns):
+            r = m.step(i * 5.0, kk, kk * 0.0025 if with_area else None)
+            if r.switched:
+                return i
+        return None
+
+    assert run(True) == run(False)

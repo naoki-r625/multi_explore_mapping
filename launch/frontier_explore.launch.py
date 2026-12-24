@@ -23,9 +23,11 @@ def launch_setup(context, *args, **kwargs):
         'use_sim_time':      True,
         'global_frame':      'map',
         'planner_frequency': 2.0,
-        'progress_timeout':  90.0,
+        'progress_timeout':  300.0,
+        'stall_timeout_sec':  10.0,
+        'stall_min_move_m':    0.3,
         'min_frontier_size': 0.5,
-        'potential_scale':   0.5,
+        'potential_scale':   1.5,   # 距離の重み。大きいほど近くの目標を優先する
         'gain_scale':        3.0,
         'backward_penalty_scale': 1.0,
         'visualize':         True,

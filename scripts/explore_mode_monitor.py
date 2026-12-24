@@ -45,6 +45,10 @@ class ExploreModeMonitor(Node):
         self.declare_parameter('min_increase_rate', 0.0)
         self.declare_parameter('warmup_sec', 30.0)
         self.declare_parameter('sustained_checks', 3)
+        # > 0: warmup を「既知面積が最初の値からこの面積[m^2]以上増えた時刻」から数える
+        self.declare_parameter('rise_area_m2', 0.0)
+        # > 0: 既知面積が最初の値からこの面積[m^2]以上増えるまで切り替えない
+        self.declare_parameter('min_gain_area_m2', 0.0)
 
         self.robots = list(self.get_parameter('robot_names').value)
         window_sec = self.get_parameter('window_sec').value
@@ -53,6 +57,8 @@ class ExploreModeMonitor(Node):
         sustained_checks = self.get_parameter('sustained_checks').value
         min_increase_cells = self.get_parameter('min_increase_cells').value
         min_increase_rate = self.get_parameter('min_increase_rate').value
+        rise_area_m2 = float(self.get_parameter('rise_area_m2').value)
+        min_gain_area_m2 = float(self.get_parameter('min_gain_area_m2').value)
 
         if min_increase_rate > 0.0:
             mode, threshold, unit = 'rate', min_increase_rate, 'm^2/s'
@@ -62,6 +68,7 @@ class ExploreModeMonitor(Node):
         self._params = MonitorParams(
             window_sec=window_sec, check_period_sec=check_period, warmup_sec=warmup_sec,
             sustained_checks=sustained_checks, mode=mode, threshold=threshold,
+            rise_area_m2=rise_area_m2, min_gain_area_m2=min_gain_area_m2,
         )
         self._window_sec = window_sec
         self._sustained_checks = sustained_checks
@@ -89,7 +96,8 @@ class ExploreModeMonitor(Node):
         self.get_logger().info(
             f'explore_mode_monitor: watching {self.robots}, mode={mode} '
             f'window={window_sec}s threshold={threshold}{unit} '
-            f'warmup={warmup_sec}s sustained={sustained_checks}'
+            f'warmup={warmup_sec}s sustained={sustained_checks} '
+            f'rise={rise_area_m2}m^2 min_gain={min_gain_area_m2}m^2'
         )
 
     def _now(self) -> float:
@@ -113,7 +121,11 @@ class ExploreModeMonitor(Node):
                 known = count_known(msg.data)
                 area = known_area(known, msg.info.resolution)
 
+            started_before = monitor.explore_start_time is not None
             result = monitor.step(now, known_cells=known, known_area_m2=area)
+            if not started_before and monitor.explore_start_time is not None:
+                self.get_logger().info(
+                    f'{r}: exploration started (map growing), warmup begins now')
 
             if result.value is not None:
                 self.get_logger().debug(

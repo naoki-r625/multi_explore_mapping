@@ -56,7 +56,10 @@ def launch_setup(context, *args, **kwargs):
         'filter_explored_frontiers': True,
         'merged_map_topic':    '/map',
         'explored_obstacle_threshold': 50,
-        'progress_timeout':     90.0,
+        'progress_timeout':    300.0,
+        'stall_timeout_sec':    10.0,
+        'stall_min_move_m':      0.3,
+        'path_cost_scale':       1.0,   # 距離の重み。大きいほど近くの目標を優先する
         'blacklist_radius':      1.0,
         'blacklist_clear_sec':  60.0,
     }

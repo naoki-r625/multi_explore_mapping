@@ -25,6 +25,13 @@ class MonitorParams:
     sustained_checks: int = 3
     mode: str = "cells"          # "cells" | "rate"
     threshold: float = 300.0     # cells: [cells/window], rate: [m^2/s]
+    # > 0: warmup を start_time からではなく、既知面積が最初の観測値から
+    #      この値 [m^2] 以上増えた時刻(=実際に探査が動き出した時刻)から数える。
+    #      探査ノードの起動遅延や、走り出しのもたつきで判定が早まるのを防ぐ。
+    rise_area_m2: float = 0.0
+    # > 0: 既知面積が最初の観測値からこの値 [m^2] 以上増えるまでは切り替えない
+    #      (センサーベースである程度の地図を作ってから切り替えるための下限)。
+    min_gain_area_m2: float = 0.0
 
 
 @dataclass
@@ -46,10 +53,18 @@ class SwitchMonitor:
         self._hist: Deque[Tuple[float, float]] = deque()  # [(t, q), ...]
         self._streak = 0
         self._switched = False
+        self._first_area: Optional[float] = None
+        # warmup の起点。rise_area_m2 <= 0 なら従来どおり start_time。
+        self._origin: Optional[float] = start_time if params.rise_area_m2 <= 0.0 else None
 
     @property
     def has_switched(self) -> bool:
         return self._switched
+
+    @property
+    def explore_start_time(self) -> Optional[float]:
+        """warmup の起点。rise_area_m2 > 0 で、まだ探査が動き出していなければ None。"""
+        return self._origin
 
     def step(self, now: float, known_cells: Optional[int],
              known_area_m2: Optional[float]) -> StepResult:
@@ -58,7 +73,16 @@ class SwitchMonitor:
         if self._switched:
             return StepResult(value=None, streak=self._streak, switched=False)
 
-        if now - self._start_time < p.warmup_sec - EPS:
+        if known_area_m2 is not None and self._first_area is None:
+            self._first_area = known_area_m2
+
+        if self._origin is None:
+            if (known_area_m2 is None or
+                    known_area_m2 - self._first_area <= p.rise_area_m2 + EPS):
+                return StepResult(value=None, streak=self._streak, switched=False)
+            self._origin = now
+
+        if now - self._origin < p.warmup_sec - EPS:
             return StepResult(value=None, streak=self._streak, switched=False)
 
         q: Optional[float]
@@ -89,7 +113,11 @@ class SwitchMonitor:
         else:
             value = q - oldest_q
 
-        if value < p.threshold:
+        eligible = p.min_gain_area_m2 <= 0.0 or (
+            known_area_m2 is not None and self._first_area is not None and
+            known_area_m2 - self._first_area >= p.min_gain_area_m2 - EPS)
+
+        if value < p.threshold and eligible:
             self._streak += 1
         else:
             self._streak = 0
